@@ -32,7 +32,7 @@ const T = {
 };
 let bad = 0;
 const OLD = {
-  "Gasté 350 en tacos ayer": "gasto|Tacos|350||una|restaurantes", "Súper 1,250": "gasto|Súper|1250||una|comida", "Netflix 299": "pago|Netflix|299||mensual|suscripciones",
+  "Gasté 350 en tacos ayer": "gasto|Tacos|350||una|restaurantes", "Súper 1,250": "gasto|Súper|1250||una|comida", "Netflix 299": "pago|Netflix|299|2027-01-31|mensual|suscripciones",
   "Renta $7,800 día 1": "pago|Renta|7800|2027-01-01|mensual|hogar", "Llamar al banco mañana": "tarea|Llamar al banco mañana|||una|", "Juan me debe 500": "ingreso|Juan me debe|500||una|otrosing",
   "Zapatos 900 15 de marzo": "gasto|Zapatos|900|2026-03-15|una|compras", "Ahorrar 20000 para viaje a Cancún": "meta|Viaje a Cancún|20000||una|otros",
   "Meta: enganche del coche $60,000 llevo 12 mil": "meta|Enganche del coche|60000||una|otros", "Ahorro 5000": "meta|Ahorro|||una|otros",
@@ -68,12 +68,49 @@ Ocio 500
 Octubre
 Tacos 90`;
   const r = K.parseNotes(nota, t, K.emptyState(), true).rows, g = r.map((o) => [o.type, o.name, o.amount, o.saved ?? "", o.date, o.freq, o.nd || "", o.pend || "", o.g || ""].join("|"));
-  const w = ["gasto|Súper|1200||2026-11-01|una|1||", "gasto|Luz|540||2026-11-12|una|||", "gasto|Cena|480||2026-12-01|una|1||", "pago|Renta|7800||2027-01-01|mensual|||", "pago|Spotify|139|||mensual|||", "pago|Tarjeta Banamex|4500|||una|||", "pago|Luis|300|||una|||", "ingreso|Ana|200|||una||1|",
+  const w = ["gasto|Súper|1200||2026-11-01|una|1||", "gasto|Luz|540||2026-11-12|una|||", "gasto|Cena|480||2026-12-01|una|1||", "pago|Renta|7800||2027-01-01|mensual|||", "pago|Spotify|139||2027-01-31|mensual|1||", "pago|Tarjeta Banamex|4500|||una|||", "pago|Luis|300|||una|||", "ingreso|Ana|200|||una||1|",
     "meta|Viaje a Japón|80000|15000||una|||", "meta|Moto|30000|5000||una|||", "meta|Leer 12 libros||0||una|||", "meta|Fondo de emergencia|50000|0|2027-12-31|una|||", "presupuesto|Comida|3500|||una|||", "tarea|Renovar la INE||||una|||", "tarea|Pagar inscripción||||una|||Escuela", "presupuesto|Ocio|500|||una|||", "gasto|Tacos|90||2026-10-01|una|1||"];
   for (let i = 0; i < Math.max(g.length, w.length); i++) if (g[i] !== w[i]) { bad++; console.log("FALLO nota\n   ", g[i], "\n   ", w[i]); }
   const st = K.emptyState(); let n = 0; K.applyNotes(r, st, t, () => "z" + n++);
   const c = [st.items.length, st.moves.length, st.goals.length, st.todos.length, st.budgets.comida, K.summary(st, "2026-12", t).outDone]; if (String(c) !== "5,4,4,2,3500,480") { bad++; console.log("FALLO guardar", c); }
   if (!K.parseNotes(nota, t, st, true).rows.filter((x) => x.type !== "presupuesto").every((x) => !x.on)) { bad++; console.log("FALLO duplicados"); }
+}
+{ // formato "Cuándo: qué", con periodos y secciones propias (datos inventados)
+  const r = K.parseNotes(`HOY
+- 31 dic 2026: Confirmar que pagué Coppel ($120), vencía el 28 de diciembre
+
+PAGOS DE ENERO
+- 5 ene 2027: Pagar Izzi $400.50
+- Enero (falta fecha): Pagar escuela $100
+- Fin de enero: Apartar $90 para salidas con Eva
+
+PAGOS DE ABRIL EN ADELANTE
+- Día 3 de cada mes, abril a septiembre 2027: bbva $10
+- Día 5 de cada mes, hasta diciembre 2028: Izzi $400.50
+- 5 dic 2027 (confirmar mes): Cargo anual de Izzi $30
+- 18 abr y 18 may 2027: Klar $73.92 (en mayo termino)
+- Día 17, septiembre y octubre 2027: MercadoLibre $92
+- Febrero y marzo 2028: MercadoLibre $43 cada mes
+
+CADA MES
+- Escuela $100
+- Salidas con Eva $90
+- Cada 2 meses: Gato $50 (enero, marzo, mayo...)
+
+DINERO: POR RESOLVER
+- 22 a 24 ene 2027: Confirmar que me cayó la quincena
+- Desde marzo: Tener unos $43 extra al mes
+- Juntar $180 para titulación (en 2 años)
+
+MI MARCA
+- Si me llaman: preguntar sueldo, IMSS y 2 cosas
+- Cada semana: Grabar un video`, t, K.emptyState(), true).rows;
+  const g = r.map((o) => [o.type, o.name, o.amount ?? "", o.date, o.freq === "una" ? "" : o.freq, o.end || "", o.nd || "", o.w || "", o.rep || "", o.note || "", o.g || ""].join("|"));
+  const w = ["tarea|Confirmar que pagué Coppel ($120), vencía el 28 de diciembre||2026-12-31|||||||Hoy", "pago|Izzi|400.5|2027-01-05|||||||", "pago|BBVA|10|2027-04-03|mensual|2027-09-30|||||", "pago|Izzi|400.5|2027-04-05|mensual|2028-12-31|||||",
+    "pago|Cargo anual de Izzi|30|2027-12-05|anual|||||confirmar mes|", "pago|Klar|73.92|2027-04-18||||||en mayo termino|", "pago|Klar|73.92|2027-05-18||||||en mayo termino|", "pago|MercadoLibre|92|2027-09-17|mensual|2027-10-31|||||", "pago|MercadoLibre|43|2028-02-29|||1||||", "pago|MercadoLibre|43|2028-03-31|||1||||",
+    "pago|Escuela|100|2027-01-31|mensual||1||||", "pago|Salidas con Eva|90|2027-01-31|mensual||1||||", "pago|Gato|50|2027-01-31|bimestral||1||||", "tarea|Confirmar que me cayó la quincena||2027-01-24||||22 a 24 ene 2027|||Dinero: por resolver", "tarea|Tener unos $43 extra al mes||||||Desde marzo|||Dinero: por resolver", "meta|Titulación|180|2028-12-31|||||||",
+    "tarea|Si me llaman: preguntar sueldo, IMSS y 2 cosas|||||||||Mi marca", "tarea|Grabar un video||||||Cada semana|semanal||Mi marca"];
+  for (let i = 0; i < Math.max(g.length, w.length); i++) if (g[i] !== w[i]) { bad++; console.log("FALLO formato\n   ", g[i], "\n   ", w[i]); }
 }
 { // lo que guardó la versión anterior
   const T0 = new Date(2026, 11, 31, 12).getTime(); let n = 0; const id = () => (T0 + (n++ >> 2)).toString(36) + "ab" + n.toString(36), st = K.emptyState();
@@ -84,7 +121,7 @@ Tacos 90`;
   st.paid[st.items[0].id + "|2027-01-01"] = { a: 7800, on: "2027-01-01" };
   const r = K.reorgRows(st, t); K.applyReorg(r, st, t, id);
   const c = JSON.stringify([st.items.map((x) => x.name + x.start), st.moves.map((x) => x.name + x.date), st.todos.map((x) => x.text), st.goals.map((x) => x.name + x.target), Object.keys(st.paid).length]);
-  const w = JSON.stringify([["Renta2027-01-01", "Netflix"], ["Zapatos2026-11-15", "Café a mano2026-12-31", "Súper"].sort(), ["Llamar a Ana"], ["Viaje a Cancún20000", "Leer 12 librosnull"].sort(), 1]);
+  const w = JSON.stringify([["Renta2027-01-01", "Netflix2027-01-31"], ["Zapatos2026-11-15", "Café a mano2026-12-31", "Súper"].sort(), ["Llamar a Ana"], ["Viaje a Cancún20000", "Leer 12 librosnull"].sort(), 1]);
   const srt = JSON.parse(c); srt[1].sort(); srt[3].sort(); if (JSON.stringify(srt) !== w) { bad++; console.log("FALLO reacomodar\n   ", JSON.stringify(srt), "\n   ", w); }
 }
 for (const k in T) { const r = go(k).rows; const g = r.map(s).join(" ++ "); if (T[k] === null) console.log("·", k, "=>", g); else if (g !== T[k]) { bad++; console.log("FALLO", k, "\n   ", g, "\n   ", T[k]); } }

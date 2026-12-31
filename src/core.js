@@ -4,7 +4,7 @@ const CATS = {
   suscripciones: ["Suscripciones", "#2FA876"], seguros: ["Seguros", "#1E8FC7"], deudas: ["Préstamos", "#C93A3A"],
   comida: ["Comida", "#D9602B"], restaurantes: ["Restaurantes", "#7A9E2E"], transporte: ["Transporte", "#7A6BD9"],
   compras: ["Compras", "#A85BB5"], salud: ["Salud", "#D94A7A"], ocio: ["Ocio", "#1FA3A3"], viajes: ["Viajes", "#B5793A"],
-  impuestos: ["Impuestos", "#6B7280"], otros: ["Otros", "#7C869C"],
+  impuestos: ["Impuestos", "#6B7280"], educacion: ["Educación", "#7C869C"], otros: ["Otros", "#7C869C"],
 };
 const CATS_IN = {
   nomina: ["Nómina", "#1F9D5B"], freelance: ["Trabajos", "#2C7FB8"], ventas: ["Ventas", "#B8892C"], otrosing: ["Otros ingresos", "#7C869C"],
@@ -106,7 +106,7 @@ function settle(st, t) {
 function openUntil(st, t, to) {
   const out = [];
   for (const it of st.items) for (const d of occ(it, "0000-00-00", to)) {
-    if (!isDone(st, it, d, t)) out.push({ src: "item", key: keyOf(it.id, d), id: it.id, name: it.name, amount: it.amount, kind: it.kind, cat: it.cat, due: d, date: d, status: d < t ? "late" : "pending" });
+    if (!isDone(st, it, d, t)) out.push({ src: "item", key: keyOf(it.id, d), id: it.id, name: it.name, amount: it.amount, kind: it.kind, cat: it.cat, due: d, date: d, status: d < t ? "late" : "pending", nd: it.nd });
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.name.localeCompare(b.name)));
 }
@@ -120,13 +120,13 @@ function monthRows(st, ym, t) {
     const r = st.paid[k], i = k.lastIndexOf("|"), it = byId[k.slice(0, i)], due = k.slice(i + 1);
     if (!it || r.skip || r.open) continue;
     const date = r.on && r.on.slice(0, 7) > due.slice(0, 7) ? r.on : due; // un atraso cuenta en el mes en que se paga
-    if (date >= a && date <= b) rows.push({ src: "item", key: k, id: it.id, name: it.name, amount: r.a, kind: it.kind, cat: it.cat, due, date, status: "paid" });
+    if (date >= a && date <= b) rows.push({ src: "item", key: k, id: it.id, name: it.name, amount: r.a, kind: it.kind, cat: it.cat, due, date, status: "paid", nd: date === due ? it.nd : 0 });
   }
   for (const it of st.items) for (const d of occ(it, a, b)) {
     const k = keyOf(it.id, d), r = st.paid[k];
     if (r && !r.open) continue;
     const auto = !r && it.auto && d <= t;
-    rows.push({ src: "item", key: k, id: it.id, name: it.name, amount: it.amount, kind: it.kind, cat: it.cat, due: d, date: d, status: auto ? "paid" : d < t ? "late" : "pending" });
+    rows.push({ src: "item", key: k, id: it.id, name: it.name, amount: it.amount, kind: it.kind, cat: it.cat, due: d, date: d, status: auto ? "paid" : d < t ? "late" : "pending", nd: it.nd });
   }
   for (const m of st.moves) if (m.date >= a && m.date <= b) rows.push({ src: "move", key: m.id, id: m.id, name: m.name, amount: m.amount, kind: m.kind, cat: m.cat, due: m.date, date: m.date, status: "paid", nd: m.nd });
   return rows.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
@@ -150,9 +150,10 @@ function summary(st, ym, t) {
   return s;
 }
 
+const activo = (i, t) => i.start <= addDays(t, 31) && !(i.end && i.end < t);
 // Coste mensual equivalente de los fijos activos
 function monthlyFixed(st, kind, t) {
-  return st.items.filter((i) => i.kind === kind && i.freq !== "una" && !(i.end && i.end < t))
+  return st.items.filter((i) => i.kind === kind && i.freq !== "una" && activo(i, t))
     .reduce((s, i) => s + (i.amount || 0) * (FREQ_D[i.freq] ? 365.25 / 12 / FREQ_D[i.freq] : 1 / FREQ_M[i.freq]), 0);
 }
 

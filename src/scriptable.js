@@ -30,7 +30,7 @@ async function planNotifications(st) {
   const now = new Date(), b = +st.settings.before;
   for (const r of openUntil(st, t, addDays(t, 60))) {
     if (r.kind !== "gasto") continue;
-    const when = b === 0 ? "Hoy" : b === 1 ? "Mañana" : "El " + fechaCorta(r.date);
+    const when = r.nd ? "Antes de que acabe el mes" : b === 0 ? "Hoy" : b === 1 ? "Mañana" : "El " + fechaCorta(r.date);
     list.push({ id: "mc-" + r.key, at: at(addDays(r.date, -b)), title: r.name, body: when + (r.amount == null ? " toca pagar" : " · " + fmt(r.amount, st.settings.cur)), tab: "pagos" });
   }
   for (const x of st.todos) if (!x.done && x.due) list.push({ id: "mc-t-" + x.id, at: at(x.due), title: x.text, body: "Tarea para hoy", tab: "tareas" });
@@ -74,7 +74,7 @@ function barImg(p, w, h, v) {
 function dayTile(p, r, size) {
   const s = box(p, "h", size, size);
   s.backgroundColor = col(r.status === "late" ? C.red : C.tile); s.cornerRadius = size * 0.28; s.centerAlignContent();
-  txt(s, +r.date.slice(8), size * 0.42, "h", "#FFFFFF");
+  txt(s, r.nd ? MESC[+r.date.slice(5, 7) - 1] : +r.date.slice(8), size * (r.nd ? 0.3 : 0.42), "h", "#FFFFFF");
 }
 function payRow(p, r, cur, size, hide) {
   const s = box(p, "h"); s.centerAlignContent(); s.url = appURL("pagos");
@@ -82,7 +82,7 @@ function payRow(p, r, cur, size, hide) {
   const v = box(s, "v");
   txt(v, r.name, 13, "b", "#FFFFFF", { min: 0.8 });
   v.addSpacer(1);
-  txt(v, (r.status === "late" ? "Atrasado" : MESC[+r.date.slice(5, 7) - 1]) + " · " + (r.amount == null ? "Variable" : hide || fmt(r.amount, cur)), 12, "m", r.status === "late" ? C.hot : C.soft);
+  txt(v, (r.status === "late" ? "Atrasado" : r.nd ? "sin día" : MESC[+r.date.slice(5, 7) - 1]) + " · " + (r.amount == null ? "Variable" : hide || fmt(r.amount, cur)), 12, "m", r.status === "late" ? C.hot : C.soft);
   s.addSpacer();
 }
 function pendBlock(p, s, cur, w, hide) {
@@ -120,7 +120,7 @@ function wPagos(w, st, fam, t, hide) {
 
 function wCalendario(w, st, fam, t) {
   const ym = t.slice(0, 7), rows = monthRows(st, ym, t), by = {};
-  rows.forEach((r) => (by[r.date] = by[r.date] || []).push(r));
+  rows.filter((r) => !r.nd).forEach((r) => (by[r.date] = by[r.date] || []).push(r));
   const off = (toDate(ym + "-01").getDay() + 6) % 7, n = daysIn(ym), nr = Math.ceil((off + n) / 7);
   const cw = fam === "small" ? 18 : 41, ch = fam === "large" ? 41 : nr > 5 ? 16 : 18, fs = fam === "large" ? 15 : 11;
   const h = box(w, "h");
@@ -141,7 +141,7 @@ function wCalendario(w, st, fam, t) {
   if (fam === "large") {
     w.addSpacer(8);
     const nx = openUntil(st, t, addDays(t, 60)).find((r) => r.kind === "gasto");
-    txt(w, nx ? nx.name + " · " + fechaCorta(nx.date) + (nx.amount == null || st.settings.hide ? "" : " · " + fmt(nx.amount, st.settings.cur)) : "Nada pendiente", 13, "m", C.soft);
+    txt(w, nx ? nx.name + " · " + (nx.nd ? MES[+nx.date.slice(5, 7) - 1] : fechaCorta(nx.date)) + (nx.amount == null || st.settings.hide ? "" : " · " + fmt(nx.amount, st.settings.cur)) : "Nada pendiente", 13, "m", C.soft);
   }
 }
 
@@ -190,7 +190,7 @@ function wBloqueo(w, st, fam, t) {
     const l = txt(w, s.pendRows.length, 22, "h"); l.centerAlignText(); txt(w, "pagos", 10, "m").centerAlignText(); return;
   }
   txt(w, "Pendiente", 12, "m"); txt(w, a, 20, "h");
-  txt(w, nx ? fechaCorta(nx.date) + " · " + nx.name : "Nada a la vista", 12, "m", null, { min: 0.8 });
+  txt(w, nx ? (nx.nd ? MES[+nx.date.slice(5, 7) - 1] : fechaCorta(nx.date)) + " · " + nx.name : "Nada a la vista", 12, "m", null, { min: 0.8 });
 }
 
 function makeWidget(st, fam, param, t) {
