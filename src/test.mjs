@@ -1,0 +1,73 @@
+// node src/test.mjs : prueba la lógica y ejecuta "Mis Cuentas.js" contra una imitación de Scriptable
+import { readFileSync as R, writeFileSync as W } from "node:fs";
+import assert from "node:assert/strict";
+const d = new URL(".", import.meta.url), core = R(new URL("core.js", d), "utf8"), js = R(new URL("../Mis Cuentas.js", d), "utf8");
+const AF = Object.getPrototypeOf(async () => {}).constructor;
+const K = new Function(core + ";return {occ,settle,openUntil,summary,monthRows,fmt,parseAmount,emptyState,demoState,addMonths,monthlyFixed}")();
+
+assert.equal(K.fmt(1151.95, "EUR"), "1.151,95 €"); assert.equal(K.fmt(-3, "USD"), "−$3.00"); assert.equal(K.fmt(12000, "COP"), "$12.000");
+assert.deepEqual(["1.234,56", "1,234.56", "12.5", "1.234", "", "abc", "0,5"].map(K.parseAmount), [1234.56, 1234.56, 12.5, 1234, null, null, 0.5]);
+assert.deepEqual(K.occ({ start: "2026-01-31", freq: "mensual" }, "2026-02-01", "2026-04-30"), ["2026-02-28", "2026-03-31", "2026-04-30"]);
+assert.deepEqual(K.occ({ start: "2024-02-29", freq: "anual" }, "2025-01-01", "2028-12-31"), ["2025-02-28", "2026-02-28", "2027-02-28", "2028-02-29"]);
+const s = K.emptyState(), t = "2026-12-31";
+s.items = [
+  { id: "a", name: "Auto", amount: 100, kind: "gasto", cat: "hogar", freq: "mensual", auto: true, start: "2026-11-05" },
+  { id: "b", name: "Manual", amount: 50, kind: "gasto", cat: "hogar", freq: "una", auto: false, start: "2026-11-20" },
+  { id: "c", name: "Nómina", amount: 1000, kind: "ingreso", cat: "nomina", freq: "mensual", auto: true, start: "2026-12-01" },
+];
+let q = K.summary(s, "2026-12", t);
+assert.deepEqual([q.outPend, q.outDone, q.inDone, q.left], [50, 100, 1000, 850]);
+const pre = JSON.stringify(q); K.settle(s, t); assert.equal(JSON.stringify({ ...K.summary(s, "2026-12", t), rows: 0 }), JSON.stringify({ ...JSON.parse(pre), rows: 0 }));
+s.items[0].amount = 120; assert.equal(K.summary(s, "2026-12", t).outDone, 100); assert.equal(K.summary(s, "2027-01", t).outPend, 120);
+s.paid["b|2026-11-20"] = { a: 50, on: t }; q = K.summary(s, "2026-12", t);
+assert.deepEqual([q.outPend, q.outDone, q.left], [0, 150, 850]); assert.equal(K.summary(s, "2026-11", t).outPend, 0);
+s.paid["a|2026-12-05"] = { open: true }; K.settle(s, t); assert.equal(K.summary(s, "2026-12", t).outPend, 120);
+console.log("Lógica: bien");
+
+// --- Imitación de Scriptable que dibuja el widget en HTML ---
+const E = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+class Color { constructor(h) { assert.match(h, /^#[0-9A-F]{6}$/i); this.h = h; } }
+class Size { constructor(w, h) { this.width = w; this.height = h; } }
+class Rect { constructor(x, y, w, h) { Object.assign(this, { x, y, w, h }); } }
+const fo = (w) => (s) => ({ s, w });
+const Font = { heavySystemFont: fo(800), boldSystemFont: fo(700), semiboldSystemFont: fo(600), mediumSystemFont: fo(500) };
+class Path { addRoundedRect(r, a) { this.r = r; this.a = a; } }
+class DrawContext { o = ""; addPath(p) { this.p = p; } setFillColor(c) { this.c = c; } fillPath() { const { r, a } = this.p; this.o += `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="${a}" fill="${this.c.h}"/>`; } setFont(f) { this.f = f; } setTextColor(c) { this.tc = c; } setTextAlignedCenter() {} drawTextInRect(s, r) { this.o += `<text x="${r.x + r.w / 2}" y="${r.y + 10}" text-anchor="middle" font-size="${this.f.s}" fill="${this.tc.h}">${E(s)}</text>`; } getImage() { return { svg: this.o, z: this.size }; } }
+class Stack {
+  k = []; dir = "h";
+  layoutVertically() { this.dir = "v"; } layoutHorizontally() { this.dir = "h"; } centerAlignContent() { this.al = "center"; } topAlignContent() { this.al = "flex-start"; }
+  addText(s) { const x = { t: s, centerAlignText() { this.c = 1; } }; this.k.push(x); return x; } addSpacer(n) { this.k.push({ sp: n ?? "f" }); } addStack() { const s = new Stack(); this.k.push(s); return s; } addImage(i) { const x = { i }; this.k.push(x); return x; }
+  html() {
+    const z = this.size, box = z ? (z.width ? `width:${z.width}px;` : "") + (z.height ? `height:${z.height}px;` : "") + "flex:none;" : "min-width:0;";
+    const flex = this.dir === "v" ? "column;align-items:flex-start" : `row;align-items:${this.al || "flex-start"}`;
+    const grow = this.k.some((x) => x.sp === "f") ? "flex:1;align-self:stretch;" : "";
+    return `<div style="display:flex;flex-direction:${flex};${z && z.height ? "justify-content:center;" : ""}${box}${this.dir === "h" && !z ? (grow ? "width:100%;" : "") : ""}${this.backgroundColor ? `background:${this.backgroundColor.h};` : ""}border-radius:${this.cornerRadius || 0}px;${this.borderWidth ? `border:${this.borderWidth}px solid ${this.borderColor.h};box-sizing:border-box;` : ""}">${this.kids()}</div>`;
+  }
+  kids() { return this.k.map((x) => x instanceof Stack ? x.html() : x.sp !== undefined ? `<div style="${x.sp === "f" ? "flex:1" : `flex:none;width:${this.dir === "h" ? x.sp : 0}px;height:${this.dir === "v" ? x.sp : 0}px`}"></div>` : x.i ? `<svg style="flex:none" width="${x.imageSize.width}" height="${x.imageSize.height}" viewBox="0 0 ${x.i.z.width} ${x.i.z.height}">${x.i.svg}</svg>` : `<div class="t" style="font-size:${x.font.s}px;font-weight:${x.font.w};color:${x.textColor?.h || "#fff"}">${E(x.t)}</div>`).join(""); }
+}
+class ListWidget extends Stack { dir = "v"; setPadding() {} }
+class LinearGradient {}
+let files = {}, notes = [], set, boots = 0;
+const FM = { documentsDirectory: () => "/d", joinPath: (a, b) => a + "/" + b, fileExists: (p) => p in files, readString: (p) => files[p], writeString: (p, v) => { files[p] = v; }, downloadFileFromiCloud: async () => {} };
+class Notification { static async allPending() { return notes; } static async removePending(i) { notes = notes.filter((n) => !i.includes(n.identifier)); } setTriggerDate(x) { this.at = x; } async schedule() { assert(this.identifier && this.at > new Date()); notes.push(this); } }
+let dirty;
+class WebView { async loadHTML(h) { assert(h.includes("window.__SCRIPTABLE=1;")); } async evaluateJavaScript(c) { if (c.startsWith("window.__boot")) return ++boots; if (c.includes("__pull")) { const x = dirty; dirty = ""; return x; } return ""; } present() { return new Promise((r) => setTimeout(r, 60)); } }
+const G = (cfg, param) => ({ Color, Size, Rect, Font, Path, DrawContext, ListWidget, LinearGradient, Notification, WebView, FileManager: { local: () => FM, iCloud: () => { throw new Error("sin iCloud"); } }, Script: { name: () => "Mis Cuentas", setWidget: (w) => { set = w; }, complete() {} }, Timer: { schedule: (ms, r, f) => setTimeout(f, 5) }, Pasteboard: { copyString() {} }, args: { widgetParameter: param, queryParameters: {} }, config: cfg });
+const run = async (cfg, param) => { const g = G(cfg, param); set = null; await new AF(...Object.keys(g), js)(...Object.values(g)); return set; };
+
+const now = new Date(), T = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+const demo = K.demoState(T), P = "/d/mis-cuentas-datos.json";
+dirty = JSON.stringify({ ...demo, demo: false }); await run({});
+assert.equal(boots, 1); assert(files[P]); assert(notes.length > 3 && notes.length <= 50); console.log("App: guarda y programa", notes.length, "avisos");
+const dim = { small: [158, 158], medium: [338, 158], large: [338, 354], accessoryRectangular: [160, 72], accessoryCircular: [72, 72], accessoryInline: [200, 26] };
+let out = `<!DOCTYPE html><meta charset=utf-8><style>body{background:#443c35;color:#fff;font-family:Inter,"Segoe UI",sans-serif;display:flex;flex-wrap:wrap;gap:18px;padding:18px;margin:0}.w{border-radius:24px;padding:16px;box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column}.t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.2;min-width:0;flex-shrink:1}</style>`;
+for (const [st, modes] of [[demo, ["", "calendario", "tareas", "grafica"]], [K.emptyState(), ["", "calendario", "tareas", "grafica"]]]) {
+  files[P] = JSON.stringify(st);
+  for (const m of modes) for (const f in dim) {
+    const acc = f.startsWith("acc"); if (acc && m) continue;
+    const w = await run({ runsInWidget: !acc, runsInAccessoryWidget: acc, widgetFamily: f }, m); assert(w && w.k.length, f + m);
+    if (st === demo || (f === "medium")) out += `<div class="w" data-n="${m || "pagos"} ${f}" style="width:${dim[f][0]}px;height:${dim[f][1]}px;${acc ? "background:#222;padding:4px;border-radius:12px" : `background:${w.backgroundColor.h}`}">${w.kids()}</div>`;
+  }
+}
+W(process.argv[2] || new URL("../widgets.html", d), out);
+console.log("Widgets: todos se dibujan");

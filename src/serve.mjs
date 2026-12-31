@@ -1,0 +1,3 @@
+import http from "node:http"; import { readFileSync } from "node:fs";
+const T = { html: "text/html; charset=utf-8", js: "text/javascript", png: "image/png", txt: "text/plain; charset=utf-8", webmanifest: "application/manifest+json" };
+http.createServer((q, r) => { const p = new URL(q.url, "http://x").pathname; const n = p === "/w" ? "../widgets.html" : "../docs/" + (p === "/" ? "index.html" : p.slice(1).replace(/[^\w.-]/g, "")); try { const b = readFileSync(new URL(n, import.meta.url)); r.setHeader("content-type", T[n.split(".").pop()] || "text/plain"); r.end(b); } catch { r.statusCode = 404; r.end(); } }).listen(4173, "127.0.0.1");
