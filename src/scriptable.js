@@ -86,7 +86,7 @@ function payRow(p, r, cur, size, hide) {
   s.addSpacer();
 }
 // Si solo llevas tu dinero, sin pagos fijos, el widget muestra lo que tienes
-const conDinero = (s, st, t) => { s.solo = !!st.settings.saldo && !st.items.length; s.tengo = saldoHoy(st, t); return s; };
+const conDinero = (s, st, t) => { s.solo = !!st.settings.saldo && !st.items.length; s.tengo = saldoHoy(st, t); s.left = quedara(st, s, t.slice(0, 7), t); return s; };
 function pendBlock(p, s, cur, w, hide) {
   txt(p, s.solo ? "Tienes hoy" : "Pendiente", 14, "m", C.soft); p.addSpacer(1);
   txt(p, hide || fmt(s.solo ? s.tengo : s.outPend, cur, 0), 31, "h", "#FFFFFF", { min: 0.5 }); p.addSpacer(1);
@@ -164,7 +164,7 @@ function wTareas(w, st, fam, t) {
 function wGrafica(w, st, fam, t) {
   const ym = t.slice(0, 7), cur = st.settings.cur, m = [];
   for (let i = -2; i <= 3; i++) m.push([addYM(ym, i), summary(st, addYM(ym, i), t)]); // dos meses atrás y tres por venir
-  const s = m[2][1], W = fam === "small" ? 122 : 286, H = fam === "large" ? 190 : fam === "small" ? 66 : 74;
+  const s = conDinero(m[2][1], st, t), W = fam === "small" ? 122 : 286, H = fam === "large" ? 190 : fam === "small" ? 66 : 74;
   const h = box(w, "h"); h.topAlignContent();
   const v = box(h, "v");
   txt(v, "Te quedará", 13, "m", C.soft); txt(v, st.settings.hide ? "••••" : fmt(s.left, cur, 0), fam === "large" ? 34 : 24, "h", "#FFFFFF", { min: 0.5 });

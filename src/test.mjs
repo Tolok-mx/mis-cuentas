@@ -3,7 +3,7 @@ import { readFileSync as R, writeFileSync as W } from "node:fs";
 import assert from "node:assert/strict";
 const d = new URL(".", import.meta.url), core = R(new URL("core.js", d), "utf8"), js = R(new URL("../Mis Cuentas.js", d), "utf8");
 const AF = Object.getPrototypeOf(async () => {}).constructor;
-const K = new Function(core + ";return {occ,settle,openUntil,summary,monthRows,fmt,parseAmount,emptyState,demoState,addMonths,monthlyFixed,saldoDiario,asignaDia,hoy,cambiaMonto,ponSaldo,saldoHoy,saldoAl,saldoInicio,hazICS,conComas,reparte}")();
+const K = new Function(core + ";return {occ,settle,openUntil,summary,monthRows,fmt,parseAmount,emptyState,demoState,addMonths,monthlyFixed,saldoDiario,asignaDia,hoy,cambiaMonto,ponSaldo,saldoHoy,saldoAl,saldoInicio,hazICS,conComas,reparte,quedara}")();
 
 assert.equal(K.fmt(1151.95, "EUR"), "1.151,95 €"); assert.equal(K.fmt(-3, "USD"), "−$3.00"); assert.equal(K.fmt(12000, "COP"), "$12.000");
 assert.deepEqual(["1.234,56", "1,234.56", "12.5", "1.234", "", "abc", "0,5"].map(K.parseAmount), [1234.56, 1234.56, 12.5, 1234, null, null, 0.5]);
@@ -75,6 +75,14 @@ s.paid["a|2026-12-05"] = { open: true }; K.settle(s, t); assert.equal(K.summary(
   K.ponSaldo(z, 250, t); assert.deepEqual(V(), [["01-04:Gas100=150", "01-15:Luz300,Renta500+=200", "01-31:Renta1000=0"], [], 0]);
   z.items[2].amount = 2000; assert.deepEqual(V(), [["01-04:Gas100,Renta150+=0", "01-15:Luz300,Renta700+=0", "01-31:Renta1000=0"], ["Renta150"], 150]);
   delete z.settings.saldo; z.moves = [{ id: "m", name: "Pago", amount: 400, kind: "ingreso", cat: "nomina", date: "2027-01-02" }, { id: "m2", name: "Café", amount: 50, kind: "gasto", cat: "comida", date: "2027-01-03" }]; assert.equal(K.reparte(z, t, "2027-02-10").slots[0].amount, 350);
+}
+{ // el dinero de hoy cubre los gastos y lo apartado se queda apartado
+  const t = "2027-01-04", z = K.emptyState(), q = (ym) => K.quedara(z, K.summary(z, ym, t), ym, t);
+  z.items = [{ id: "a", name: "Luz", amount: 300, kind: "gasto", cat: "hogar", freq: "una", auto: false, start: t, end: "" }, { id: "b", name: "Renta", amount: 500, kind: "gasto", cat: "hogar", freq: "una", auto: false, start: "2027-02-03", end: "" }, { id: "n", name: "Venta", amount: 900, kind: "ingreso", cat: "ventas", freq: "una", auto: false, start: "2027-01-20", end: "" }];
+  assert.equal(q("2027-01"), 600); K.ponSaldo(z, 1000, t); assert.deepEqual([q("2027-01"), q("2027-02")], [1600, 1100]);
+  const L = () => K.reparte(z, t, "2027-02-28").slots.map((s) => s.free); assert.deepEqual(L(), [700, 400]);
+  z.ap["b|2027-02-03"] = 200; assert.deepEqual(L(), [500, 600]);
+  z.paid["a|2027-01-04"] = { a: 300, on: t }; assert.equal(K.saldoHoy(z, t), 700); assert.deepEqual([q("2027-01"), L()[0]], [1600, 500]); // pagar algo apartado no cambia lo disponible
 }
 console.log("Lógica: bien");
 

@@ -231,6 +231,8 @@ function saldoInicio(st, ym, t) {
   // lo de este mes ya pagado, también por adelantado, salió de la cifra de hoy: se devuelve para no restarlo dos veces
   return monthRows(st, ym, t).filter((r) => r.status === "paid").reduce((x, r) => x - signo(r), ym === c ? s : saldoAl(st, t, finDe(addYM(ym, -1) + "-01")));
 }
+// Lo que quedará al cerrar un mes: con el dinero que tienes, si lo pusiste; si no, solo ingresos menos egresos
+const quedara = (st, s, ym, t) => { const i = saldoInicio(st, ym, t); return i === null ? s.left : Math.round((i + s.net) * 100) / 100; };
 // Reparte cada ingreso entre los pagos que vienen. Cada pago sale del último dinero que llega antes de que venza;
 // si no alcanza, se guarda del anterior. Lo atrasado, si hoy no hay con qué, sale de lo primero que entre.
 function reparte(st, t, to) {
@@ -252,13 +254,16 @@ function reparte(st, t, to) {
   for (const s of slots) s.free = s.amount;
   // el mismo día, primero los grandes: así se parten menos pagos
   const G = O.filter((r) => r.kind === "gasto").sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : (y.amount || 0) - (x.amount || 0)));
+  // lo que ya marcaste como apartado se queda apartado en el dinero de hoy
+  if (slots.length && slots[0].hoy) for (const r of G) { const a = Math.min((st.ap || {})[r.key] || 0, r.amount || 0, slots[0].free); if (a > 0) { r.pre = a; slots[0].free = c2(slots[0].free - a); } }
   for (const r of G) {
     let u = -1; slots.forEach((s, i) => { if (s.date <= r.date || s.hoy) u = i; });
     const ord = []; for (let i = u; i >= 0; i--) ord.push(i);
     if (r.date < t) for (let i = 0; i < slots.length; i++) if (!ord.includes(i)) ord.push(i);
     if (r.amount == null) { if (ord.length) slots[ord[0]].rows.push({ r, a: null, ya: 0 }); continue; }
     let q = r.amount; const P = [];
-    for (const i of ord) { const a = Math.min(q, slots[i].free); if (a > 0) { slots[i].free = c2(slots[i].free - a); q = c2(q - a); P.push([i, a]); } if (!q) break; }
+    if (r.pre) { q = c2(q - r.pre); P.push([0, r.pre]); }
+    for (const i of ord) { const a = Math.min(q, slots[i].free); if (a > 0) { slots[i].free = c2(slots[i].free - a); q = c2(q - a); const y = P.find((x) => x[0] === i); if (y) y[1] = c2(y[1] + a); else P.push([i, a]); } if (!q) break; }
     let ac = 0; for (const [i, a] of P.sort((x, y) => x[0] - y[0])) { slots[i].rows.push({ r, a, ya: ac }); ac = c2(ac + a); }
     if (q > 0) faltan.push({ r, a: q });
   }
