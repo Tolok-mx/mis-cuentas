@@ -3,7 +3,7 @@ import { readFileSync as R, writeFileSync as W } from "node:fs";
 import assert from "node:assert/strict";
 const d = new URL(".", import.meta.url), core = R(new URL("core.js", d), "utf8"), js = R(new URL("../Mis Cuentas.js", d), "utf8");
 const AF = Object.getPrototypeOf(async () => {}).constructor;
-const K = new Function(core + ";return {occ,settle,openUntil,summary,monthRows,fmt,parseAmount,emptyState,demoState,addMonths,monthlyFixed,saldoDiario,asignaDia,hoy}")();
+const K = new Function(core + ";return {occ,settle,openUntil,summary,monthRows,fmt,parseAmount,emptyState,demoState,addMonths,monthlyFixed,saldoDiario,asignaDia,hoy,cambiaMonto,ponSaldo,saldoHoy,saldoAl,saldoInicio,hazICS}")();
 
 assert.equal(K.fmt(1151.95, "EUR"), "1.151,95 €"); assert.equal(K.fmt(-3, "USD"), "−$3.00"); assert.equal(K.fmt(12000, "COP"), "$12.000");
 assert.deepEqual(["1.234,56", "1,234.56", "12.5", "1.234", "", "abc", "0,5"].map(K.parseAmount), [1234.56, 1234.56, 12.5, 1234, null, null, 0.5]);
@@ -45,6 +45,20 @@ s.paid["a|2026-12-05"] = { open: true }; K.settle(s, t); assert.equal(K.summary(
   K.asignaDia(z, "s", "2027-02-28", "2027-02-12", true); assert.deepEqual([v(z, "2027-01"), v(z, "2027-02"), v(z, "2027-03")], ["2027-01-17p", "2027-02-12p", "2027-03-12p"]); assert.equal(K.summary(z, "2027-01", t).outAll, 900);
   z = mk(); z.items[0].auto = true; K.asignaDia(z, "s", "2027-01-31", "2027-01-09"); K.settle(z, t); assert.equal(K.summary(z, "2027-01", t).outDone, 900); K.settle(z, "2027-02-01"); assert.equal(Object.keys(z.paid).length, 1);
   z = mk(); z.items[0].start = ""; delete z.items[0].day; K.asignaDia(z, "s", "", "2027-01-20"); assert.equal(v(z, "2027-02"), "2027-02-20p");
+}
+{ // cantidades de un mes o de todos, y dinero que tienes
+  const t = "2027-01-10", z = K.emptyState(), A = (ym) => K.monthRows(z, ym, t).map((r) => r.amount).join();
+  z.items = [{ id: "r", name: "Renta", amount: 600, kind: "gasto", cat: "hogar", freq: "mensual", auto: false, start: "2027-01-20", end: "" }, { id: "n", name: "Nómina", amount: 1000, kind: "ingreso", cat: "nomina", freq: "mensual", auto: true, start: "2027-01-15", end: "" }];
+  z.moves = [{ id: "m", name: "Pan", amount: 5, kind: "gasto", cat: "comida", date: t }];
+  K.ponSaldo(z, 300, t); assert.deepEqual([K.saldoHoy(z, t), K.saldoAl(z, t, "2027-01-31"), K.saldoAl(z, t, "2027-02-28")], [300, 700, 1100]);
+  assert.equal(K.saldoInicio(z, "2027-01", t) + K.summary(z, "2027-01", t).net, 700); assert.equal(K.saldoInicio(z, "2027-02", t), 700); assert.equal(K.saldoInicio(z, "2026-12", t), null);
+  K.cambiaMonto(z, "r|2027-02-20", 650, false); assert.deepEqual([A("2027-01"), A("2027-02"), A("2027-03")], ["5,1000,600", "1000,650", "1000,600"]);
+  z.moves.push({ id: "m2", name: "Gas", amount: 20, kind: "gasto", cat: "hogar", date: t }, { id: "m3", name: "Viejo", amount: 99, kind: "gasto", cat: "hogar", date: "2027-01-02" }); assert.equal(K.saldoHoy(z, t), 280); // lo anterior ya estaba en la cifra
+  z.paid["r|2027-01-20"] = { a: 600, on: t }; assert.equal(K.saldoHoy(z, t), -320); K.cambiaMonto(z, "r|2027-01-20", 500, false); assert.equal(K.saldoHoy(z, t), -220);
+  K.cambiaMonto(z, "r|2027-03-20", 700, true); assert.deepEqual([A("2027-02"), A("2027-04")], ["1000,700", "1000,700"]); assert.equal(z.paid["r|2027-01-20"].a, 500);
+  const c = K.hazICS([{ uid: "r|2027-02-20", date: "2027-02-20", title: "Pagar Renta; ñandú, ".repeat(6), desc: "" }], { before: 1, hour: 9, now: new Date("2027-01-10T12:00:00Z") });
+  assert(c.startsWith("BEGIN:VCALENDAR\r\n") && c.endsWith("END:VCALENDAR\r\n") && c.includes("UID:r-2027-02-20@mis-cuentas") && c.includes("DTSTART:20270220T090000") && c.includes("TRIGGER:-P1D") && c.includes("\\;") && !c.includes("TRIGGER:-P0D"));
+  assert(c.split("\r\n").every((l) => Buffer.byteLength(l) <= 75)); assert.equal((c.match(/BEGIN:VALARM/g) || []).length, 2);
 }
 console.log("Lógica: bien");
 

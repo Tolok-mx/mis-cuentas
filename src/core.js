@@ -65,7 +65,7 @@ function parseAmount(s) {
 
 const emptyState = () => ({
   v: 1, settings: { name: "", cur: "MXN", notify: true, before: 1, hour: 9, hide: false },
-  items: [], paid: {}, moves: [], budgets: {}, todos: [], goals: [], fd: {},
+  items: [], paid: {}, moves: [], budgets: {}, todos: [], goals: [], fd: {}, fa: {},
 });
 function normalize(s) {
   const e = emptyState();
@@ -100,6 +100,8 @@ function occ(it, from, to) {
 const keyOf = (id, d) => id + "|" + d;
 // Día asignado a mano a un pago concreto, siempre dentro de su mes; si no hay, el suyo
 const diaDe = (st, k, d) => (st.fd && st.fd[k]) || d;
+// Cantidad cambiada a mano solo en un pago concreto
+const montoDe = (st, it, d) => { const v = st.fa && st.fa[keyOf(it.id, d)]; return v === undefined ? it.amount : v; };
 const finDe = (d) => d.slice(0, 8) + p2(daysIn(d.slice(0, 7)));
 const isDone = (st, it, d, t) => { const k = keyOf(it.id, d), r = st.paid[k]; return r ? !r.open : !!it.auto && diaDe(st, k, d) <= t; };
 function asignaDia(st, id, d, dia, siempre) {
@@ -112,9 +114,11 @@ function asignaDia(st, id, d, dia, siempre) {
   if (!siempre) { const k = keyOf(id, d); if (dia === d && !it.nd) delete st.fd[k]; else st.fd[k] = dia; return; }
   // para siempre: desde el primer mes sin pagar; lo ya pagado antes no se toca
   const n = +dia.slice(8), D = occ(it, "0000-00-00", finDe(dia)), ini = D.find((x) => !isDone(st, it, x, t)) || d, en = (x) => x.slice(0, 8) + p2(Math.min(n, daysIn(x.slice(0, 7))));
-  for (const k of Object.keys(st.paid).concat(Object.keys(st.fd))) {
+  st.fa = st.fa || {};
+  for (const k of new Set(Object.keys(st.paid).concat(Object.keys(st.fd), Object.keys(st.fa)))) {
     const x = k.slice(k.lastIndexOf("|") + 1); if (!k.startsWith(id + "|") || x < ini) continue;
     delete st.fd[k]; if (st.paid[k]) { const r = st.paid[k]; delete st.paid[k]; st.paid[keyOf(id, en(x))] = r; }
+    if (k in st.fa) { const v = st.fa[k]; delete st.fa[k]; st.fa[keyOf(id, en(x))] = v; }
   }
   it.start = en(ini); it.day = n; delete it.nd;
 }
@@ -126,7 +130,7 @@ function settle(st, t) {
     if (!it.auto) continue;
     for (const d of occ(it, "0000-00-00", finDe(t))) {
       const k = keyOf(it.id, d), x = diaDe(st, k, d);
-      if (x <= t && !st.paid[k]) { st.paid[k] = { a: it.amount, on: x }; n++; }
+      if (x <= t && !st.paid[k]) { st.paid[k] = { a: montoDe(st, it, d), on: x }; n++; }
     }
   }
   return n;
@@ -137,7 +141,7 @@ function openUntil(st, t, to) {
   const out = [];
   for (const it of st.items) for (const d of occ(it, "0000-00-00", finDe(to))) {
     const k = keyOf(it.id, d), x = diaDe(st, k, d);
-    if (x <= to && !isDone(st, it, d, t)) out.push({ src: "item", key: k, id: it.id, name: it.name, amount: it.amount, kind: it.kind, cat: it.cat, due: d, date: x, status: x < t ? "late" : "pending", nd: x === d && !(st.fd || {})[k] ? it.nd : 0 });
+    if (x <= to && !isDone(st, it, d, t)) out.push({ src: "item", key: k, id: it.id, name: it.name, amount: montoDe(st, it, d), kind: it.kind, cat: it.cat, due: d, date: x, status: x < t ? "late" : "pending", nd: x === d && !(st.fd || {})[k] ? it.nd : 0 });
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.name.localeCompare(b.name)));
 }
@@ -157,7 +161,7 @@ function monthRows(st, ym, t) {
     const k = keyOf(it.id, d), r = st.paid[k];
     if (r && !r.open) continue;
     const x = diaDe(st, k, d), auto = !r && it.auto && x <= t;
-    rows.push({ src: "item", key: k, id: it.id, name: it.name, amount: it.amount, kind: it.kind, cat: it.cat, due: d, date: x, status: auto ? "paid" : x < t ? "late" : "pending", nd: x === d && !(st.fd || {})[k] ? it.nd : 0 });
+    rows.push({ src: "item", key: k, id: it.id, name: it.name, amount: montoDe(st, it, d), kind: it.kind, cat: it.cat, due: d, date: x, status: auto ? "paid" : x < t ? "late" : "pending", nd: x === d && !(st.fd || {})[k] ? it.nd : 0 });
   }
   for (const m of st.moves) if (m.date >= a && m.date <= b) rows.push({ src: "move", key: m.id, id: m.id, name: m.name, amount: m.amount, kind: m.kind, cat: m.cat, due: m.date, date: m.date, status: "paid", nd: m.nd });
   return rows.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
@@ -184,6 +188,47 @@ function summary(st, ym, t) {
   return s;
 }
 
+// Cambia la cantidad de un pago o ingreso. todas: en todos los meses, no solo en este
+function cambiaMonto(st, k, a, todas) {
+  const i = k.lastIndexOf("|"), id = k.slice(0, i), it = st.items.find((x) => x.id === id), r = st.paid[k];
+  st.fa = st.fa || {};
+  if (r && !r.open && !r.skip) r.a = a;
+  if (todas || it.freq === "una") { it.amount = a; for (const q in st.fa) if (q.startsWith(id + "|")) delete st.fa[q]; }
+  else if (!r || r.open) st.fa[k] = a;
+}
+// --- Dinero que tienes: la cifra que pusiste, más lo que ha entrado y salido desde entonces ---
+const signo = (r) => (r.kind === "ingreso" ? 1 : -1) * (r.amount || 0);
+function netoHecho(st, ok) {
+  let x = 0; const by = {}; for (const it of st.items) by[it.id] = it;
+  for (const k in st.paid) { const r = st.paid[k], i = k.lastIndexOf("|"), it = by[k.slice(0, i)]; if (it && !r.open && !r.skip && ok(r.on || k.slice(i + 1))) x += signo({ kind: it.kind, amount: r.a }); }
+  for (const m of st.moves) if (m.date && ok(m.date)) x += signo(m);
+  return x;
+}
+function ponSaldo(st, a, t) { st.settings.saldo = { a, on: t, d: netoHecho(st, (d) => d === t) }; }
+function saldoHoy(st, t) { const c = st.settings.saldo; return c ? Math.round((c.a - c.d + netoHecho(st, (d) => d >= c.on && d <= t)) * 100) / 100 : null; }
+const saldoAl = (st, t, to) => { const s = saldoHoy(st, t); return s === null ? null : openUntil(st, t, to).reduce((x, r) => x + signo(r), s); };
+// Con cuánto empieza un mes, para que la gráfica acabe en lo que tendrás
+function saldoInicio(st, ym, t) {
+  const s = saldoHoy(st, t), c = t.slice(0, 7);
+  if (s === null || ym < c) return null;
+  // lo de este mes ya pagado, también por adelantado, salió de la cifra de hoy: se devuelve para no restarlo dos veces
+  return monthRows(st, ym, t).filter((r) => r.status === "paid").reduce((x, r) => x - signo(r), ym === c ? s : saldoAl(st, t, finDe(addYM(ym, -1) + "-01")));
+}
+// Archivo de calendario (.ics): un evento con hora por pago y su aviso
+function hazICS(L, o) {
+  const e = (s) => String(s).replace(/[\\;,]/g, (c) => "\\" + c).replace(/\s*\n\s*/g, " "), q = [], z = o.now.toISOString().replace(/[-:]|\.\d+/g, ""), h = p2(o.hour);
+  const pon = (l) => { let n = 0, a = ""; for (const c of l) { const b = c.codePointAt(0) < 128 ? 1 : c.codePointAt(0) < 2048 ? 2 : c.codePointAt(0) < 65536 ? 3 : 4; if (n + b > 73) { q.push(a); a = " "; n = 1; } a += c; n += b; } q.push(a); };
+  const av = (tr, x) => ["BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:" + tr, "DESCRIPTION:" + e(x), "END:VALARM"].forEach(pon);
+  ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mis Cuentas//ES", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"].forEach(pon);
+  for (const x of L) {
+    const d = x.date.replace(/-/g, "");
+    ["BEGIN:VEVENT", "UID:" + x.uid.replace(/[^\w-]/g, "-") + "@mis-cuentas", "DTSTAMP:" + z, "SEQUENCE:" + Math.floor(o.now / 6e4), "DTSTART:" + d + "T" + h + "0000", "DTEND:" + d + "T" + h + "1500", "SUMMARY:" + e(x.title), "TRANSP:TRANSPARENT"].forEach(pon);
+    if (x.desc) pon("DESCRIPTION:" + e(x.desc));
+    av("PT0S", x.title); if (o.before) av("-P" + o.before + "D", x.title);
+    pon("END:VEVENT");
+  }
+  pon("END:VCALENDAR"); return q.join("\r\n") + "\r\n";
+}
 // Saldo acumulado día a día de un mes, empezando en 0
 function saldoDiario(s, ym, t) {
   const n = daysIn(ym), a = Array(n).fill(0), z = (r) => (r.kind === "ingreso" ? 1 : -1) * (r.amount || 0);
