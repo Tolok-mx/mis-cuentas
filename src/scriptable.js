@@ -109,7 +109,7 @@ function wPagos(w, st, fam, t, hide) {
     top.addSpacer();
     return;
   }
-  for (const [n, v, c] of [["Ingresos", s.inDone + s.inPend, "#FFFFFF"], ["Gastado", s.outDone, "#FFFFFF"], ["Te quedará", s.left, s.left < 0 ? C.hot : "#FFFFFF"]]) {
+  for (const [n, v, c] of [["Ingresos", s.inDone + s.inPend, "#FFFFFF"], ["Egresos", s.outAll, "#FFFFFF"], ["Te quedará", s.left, s.left < 0 ? C.hot : "#FFFFFF"]]) {
     const q = box(r, "h"); q.centerAlignContent();
     txt(q, n, 13, "m", C.soft); q.addSpacer(); txt(q, hide || fmt(v, cur, 0), 15, "b", c); r.addSpacer(12);
   }
@@ -161,21 +161,21 @@ function wTareas(w, st, fam, t) {
 
 function wGrafica(w, st, fam, t) {
   const ym = t.slice(0, 7), cur = st.settings.cur, m = [];
-  for (let i = 5; i >= 0; i--) m.push([addYM(ym, -i), summary(st, addYM(ym, -i), t)]);
-  const s = m[5][1], W = fam === "small" ? 122 : 286, H = fam === "large" ? 190 : fam === "small" ? 66 : 74;
+  for (let i = -2; i <= 3; i++) m.push([addYM(ym, i), summary(st, addYM(ym, i), t)]); // dos meses atrás y tres por venir
+  const s = m[2][1], W = fam === "small" ? 122 : 286, H = fam === "large" ? 190 : fam === "small" ? 66 : 74;
   const h = box(w, "h"); h.topAlignContent();
   const v = box(h, "v");
   txt(v, "Te quedará", 13, "m", C.soft); txt(v, st.settings.hide ? "••••" : fmt(s.left, cur, 0), fam === "large" ? 34 : 24, "h", "#FFFFFF", { min: 0.5 });
   if (fam !== "small") {
     h.addSpacer(); const k = box(h, "v");
-    txt(k, "● Ingresos", 12, "m", "#FFFFFF"); k.addSpacer(2); txt(k, "● Gastos", 12, "m", C.hot);
+    txt(k, "● Ingresos", 12, "m", "#FFFFFF"); k.addSpacer(2); txt(k, "● Egresos", 12, "m", C.hot);
   }
   w.addSpacer(8);
-  const d = canvas(W, H), top = Math.max(1, ...m.map((x) => Math.max(x[1].inDone, x[1].outDone))), cw = W / 6, bw = Math.min(16, cw * 0.32), B = H - 16;
+  const d = canvas(W, H), top = Math.max(1, ...m.map((x) => Math.max(x[1].inAll, x[1].outAll))), cw = W / 6, bw = Math.min(16, cw * 0.32), B = H - 16;
   m.forEach(([k, x], i) => {
     const cx = cw * i + cw / 2;
-    [[x.inDone, "#FFFFFF", -bw - 1], [x.outDone, C.red, 1]].forEach(([n, c, dx]) => { const hh = (n / top) * (B - 2); rounded(d, cx + dx, B - hh, bw, hh, 3, c); });
-    d.setFont(Font.mediumSystemFont(10)); d.setTextColor(col(i === 5 ? "#FFFFFF" : C.soft)); d.setTextAlignedCenter();
+    [[x.inAll, x.inDone, "#FFFFFF", "#6E6E74", -bw - 1], [x.outAll, x.outDone, C.red, "#6B1218", 1]].forEach(([n, h, c, pre, dx]) => { const H1 = (n / top) * (B - 2), H2 = (h / top) * (B - 2); rounded(d, cx + dx, B - H1, bw, H1, 3, pre); rounded(d, cx + dx, B - H2, bw, H2, 3, c); }); // tono apagado: previsto
+    d.setFont(Font.mediumSystemFont(10)); d.setTextColor(col(i === 2 ? "#FFFFFF" : C.soft)); d.setTextAlignedCenter();
     d.drawTextInRect(MESC[+k.slice(5) - 1], new Rect(cw * i, B + 3, cw, 13));
   });
   const im = w.addImage(d.getImage()); im.imageSize = new Size(W, H);

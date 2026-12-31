@@ -1,6 +1,6 @@
 import { readFileSync as R } from "node:fs"; import assert from "node:assert/strict";
 const d = new URL(".", import.meta.url), f = (n) => R(new URL(n, d), "utf8");
-const K = new Function(f("core.js") + f("notes.js") + ";return {parseNotes,applyNotes,reorgRows,applyReorg,emptyState,occ,summary}")();
+const K = new Function(f("core.js") + f("notes.js") + ";return {parseNotes,applyNotes,quitaPegado,conservaMarcas,reorgRows,applyReorg,emptyState,occ,summary}")();
 const t = "2026-12-31", go = (s, st = K.emptyState()) => K.parseNotes(s, t, st);
 const s = (o) => [o.type, o.name, o.amount, o.date, o.freq, o.cat].join("|");
 const T = {
@@ -111,6 +111,17 @@ MI MARCA
     "pago|Escuela|100|2027-01-31|mensual||1||||", "pago|Salidas con Eva|90|2027-01-31|mensual||1||||", "pago|Gato|50|2027-01-31|bimestral||1||||", "tarea|Confirmar que me cayó la quincena||2027-01-24||||22 a 24 ene 2027|||Dinero: por resolver", "tarea|Tener unos $43 extra al mes||||||Desde marzo|||Dinero: por resolver", "meta|Titulación|180|2028-12-31|||||||",
     "tarea|Si me llaman: preguntar sueldo, IMSS y 2 cosas|||||||||Mi marca", "tarea|Grabar un video||||||Cada semana|semanal||Mi marca"];
   for (let i = 0; i < Math.max(g.length, w.length); i++) if (g[i] !== w[i]) { bad++; console.log("FALLO formato\n   ", g[i], "\n   ", w[i]); }
+}
+{ // volver a pegar la nota conserva lo pagado, lo hecho y lo ahorrado
+  const T = "2027-01-20", x = "PAGOS DE ENERO\n- 5 ene 2027: Pagar Izzi $400\n- 18 ene 2027: Pagar Klar $70\n- Enero (falta fecha): Pagar escuela $100\n\nCADA MES\n- Escuela $100\n\nMI MARCA\n- Grabar un video\n\nPRESUPUESTO\n- Comida 3000\n\nMETAS\n- Viaje 9000";
+  let ms = 1798700000000, n = 0; const id = () => (ms).toString(36) + "a" + String(n++).padStart(3, "0"), s = K.emptyState();
+  K.applyNotes(K.parseNotes(x, T, s, true).rows, s, T, id);
+  const I = (z, q) => z.items.find((i) => i.name === q), P = (z, q) => { const it = I(z, q); return Object.keys(z.paid).filter((k) => k.startsWith(it.id)).map((k) => k.split("|")[1] + ":" + z.paid[k].a).join(); };
+  s.paid[I(s, "Izzi").id + "|2027-01-05"] = { a: 410, on: "2027-01-06" }; s.paid[I(s, "Escuela").id + "|2027-01-31"] = { a: 100, on: "2027-01-08" }; s.paid[I(s, "Klar").id + "|2027-01-18"] = { a: 70, on: "2027-01-18" };
+  s.todos[0].done = true; s.goals[0].saved = 500; const old = JSON.stringify(s); ms += 9e6;
+  K.quitaPegado(s); const vacio = s.items.length; K.applyNotes(K.parseNotes(x.replace(/.*Klar.*\n/, ""), T, K.emptyState(), true).rows, s, T, id); K.conservaMarcas(JSON.parse(old), s, id);
+  const got = [vacio, P(s, "Izzi"), P(s, "Escuela"), s.moves.map((m) => m.name + m.amount).join(), s.todos[0].done, s.goals[0].saved, JSON.stringify(s.budgets)].join(" / "), want = '0 / 2027-01-05:410 / 2027-01-31:100 / Klar70 / true / 500 / {"comida":3000}';
+  if (got !== want) { bad++; console.log("FALLO volver a pegar\n   ", got, "\n   ", want); }
 }
 { // lo que guardó la versión anterior
   const T0 = new Date(2026, 11, 31, 12).getTime(); let n = 0; const id = () => (T0 + (n++ >> 2)).toString(36) + "ab" + n.toString(36), st = K.emptyState();
