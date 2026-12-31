@@ -80,7 +80,7 @@ function conComas(v, prev, c, coma) {
 }
 const emptyState = () => ({
   v: 1, settings: { name: "", cur: "MXN", notify: true, before: 1, hour: 9, hide: false },
-  items: [], paid: {}, moves: [], budgets: {}, todos: [], goals: [], fd: {}, fa: {},
+  items: [], paid: {}, moves: [], budgets: {}, todos: [], goals: [], fd: {}, fa: {}, ap: {},
 });
 function normalize(s) {
   const e = emptyState();
@@ -130,10 +130,12 @@ function asignaDia(st, id, d, dia, siempre) {
   // para siempre: desde el primer mes sin pagar; lo ya pagado antes no se toca
   const n = +dia.slice(8), D = occ(it, "0000-00-00", finDe(dia)), ini = D.find((x) => !isDone(st, it, x, t)) || d, en = (x) => x.slice(0, 8) + p2(Math.min(n, daysIn(x.slice(0, 7))));
   st.fa = st.fa || {};
-  for (const k of new Set(Object.keys(st.paid).concat(Object.keys(st.fd), Object.keys(st.fa)))) {
+  st.ap = st.ap || {};
+  for (const k of new Set(Object.keys(st.paid).concat(Object.keys(st.fd), Object.keys(st.fa), Object.keys(st.ap)))) {
     const x = k.slice(k.lastIndexOf("|") + 1); if (!k.startsWith(id + "|") || x < ini) continue;
     delete st.fd[k]; if (st.paid[k]) { const r = st.paid[k]; delete st.paid[k]; st.paid[keyOf(id, en(x))] = r; }
     if (k in st.fa) { const v = st.fa[k]; delete st.fa[k]; st.fa[keyOf(id, en(x))] = v; }
+    if (k in st.ap) { const v = st.ap[k]; delete st.ap[k]; st.ap[keyOf(id, en(x))] = v; }
   }
   it.start = en(ini); it.day = n; delete it.nd;
 }
@@ -228,6 +230,40 @@ function saldoInicio(st, ym, t) {
   if (s === null || ym < c) return null;
   // lo de este mes ya pagado, también por adelantado, salió de la cifra de hoy: se devuelve para no restarlo dos veces
   return monthRows(st, ym, t).filter((r) => r.status === "paid").reduce((x, r) => x - signo(r), ym === c ? s : saldoAl(st, t, finDe(addYM(ym, -1) + "-01")));
+}
+// Reparte cada ingreso entre los pagos que vienen. Cada pago sale del último dinero que llega antes de que venza;
+// si no alcanza, se guarda del anterior. Lo atrasado, si hoy no hay con qué, sale de lo primero que entre.
+function reparte(st, t, to) {
+  const c2 = (x) => Math.round(x * 100) / 100, O = openUntil(st, t, to), slots = [], faltan = [];
+  let hay = saldoHoy(st, t), de = "saldo";
+  if (hay === null) {
+    // Sin saldo puesto: lo que queda de lo último que se cobró
+    let u = ""; const by = {}; for (const it of st.items) by[it.id] = it;
+    const ve = (d) => { if (d && d <= t && d > u && d >= addDays(t, -31)) u = d; };
+    for (const k in st.paid) { const r = st.paid[k], i = k.lastIndexOf("|"), it = by[k.slice(0, i)]; if (it && it.kind === "ingreso" && !r.open && !r.skip) ve(r.on || k.slice(i + 1)); }
+    for (const m of st.moves) if (m.kind === "ingreso") ve(m.date);
+    if (u) { hay = netoHecho(st, (d) => d >= u && d <= t); de = u; }
+  }
+  if (hay !== null) slots.push({ date: t, hoy: 1, de, amount: Math.max(0, c2(hay)), inc: [], rows: [] });
+  for (const r of O) if (r.kind === "ingreso") {
+    const d = r.date < t ? t : r.date, l = slots[slots.length - 1];
+    if (l && !l.hoy && l.date === d) { l.inc.push(r); l.amount = c2(l.amount + (r.amount || 0)); } else slots.push({ date: d, amount: r.amount || 0, inc: [r], rows: [] });
+  }
+  for (const s of slots) s.free = s.amount;
+  // el mismo día, primero los grandes: así se parten menos pagos
+  const G = O.filter((r) => r.kind === "gasto").sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : (y.amount || 0) - (x.amount || 0)));
+  for (const r of G) {
+    let u = -1; slots.forEach((s, i) => { if (s.date <= r.date || s.hoy) u = i; });
+    const ord = []; for (let i = u; i >= 0; i--) ord.push(i);
+    if (r.date < t) for (let i = 0; i < slots.length; i++) if (!ord.includes(i)) ord.push(i);
+    if (r.amount == null) { if (ord.length) slots[ord[0]].rows.push({ r, a: null, ya: 0 }); continue; }
+    let q = r.amount; const P = [];
+    for (const i of ord) { const a = Math.min(q, slots[i].free); if (a > 0) { slots[i].free = c2(slots[i].free - a); q = c2(q - a); P.push([i, a]); } if (!q) break; }
+    let ac = 0; for (const [i, a] of P.sort((x, y) => x[0] - y[0])) { slots[i].rows.push({ r, a, ya: ac }); ac = c2(ac + a); }
+    if (q > 0) faltan.push({ r, a: q });
+  }
+  slots.forEach((s, i) => { const n = slots[i + 1]; for (const x of s.rows) x.luego = !!n && x.r.date >= n.date; });
+  return { slots, faltan, total: c2(faltan.reduce((x, f) => x + f.a, 0)) };
 }
 // Archivo de calendario (.ics): un evento con hora por pago y su aviso
 function hazICS(L, o) {

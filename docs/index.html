@@ -46,7 +46,8 @@ h2{font-size:19px;margin:28px 0 10px;font-weight:700;letter-spacing:-.01em}
 .chip.on{background:var(--ink);color:var(--bg)}
 .wrap{flex-wrap:wrap;overflow:visible;margin:0;padding:0}.sheet .chip:not(.on){background:var(--card2)}
 .seg{display:flex;background:var(--soft);border-radius:16px;padding:4px;margin-bottom:18px}
-.seg button{flex:1;text-align:center;min-height:38px;border-radius:12px;font-weight:600;font-size:14px;color:var(--mut)}.seg .on{background:var(--card);color:var(--ink)}
+.seg button{flex:1;text-align:center;min-height:38px;border-radius:12px;font-weight:600;font-size:14px;color:var(--mut)}.seg .on{background:var(--card);color:var(--ink)}.seg.s4 button{flex:1 1 auto;font-size:13px;padding:0 4px}
+.rb{display:flex;gap:3px;height:10px;margin:14px 0 0}.rb i{border-radius:5px;min-width:3px}.pt{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
 .cal{padding:0;margin-top:10px}
 .flip{transform-origin:top;animation:flip .42s cubic-bezier(.2,.7,.2,1)}@keyframes flip{from{transform:perspective(900px) rotateX(-75deg);opacity:.2}}
 .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px 0;text-align:center}
@@ -190,7 +191,7 @@ function conComas(v, prev, c, coma) {
 }
 const emptyState = () => ({
   v: 1, settings: { name: "", cur: "MXN", notify: true, before: 1, hour: 9, hide: false },
-  items: [], paid: {}, moves: [], budgets: {}, todos: [], goals: [], fd: {}, fa: {},
+  items: [], paid: {}, moves: [], budgets: {}, todos: [], goals: [], fd: {}, fa: {}, ap: {},
 });
 function normalize(s) {
   const e = emptyState();
@@ -240,10 +241,12 @@ function asignaDia(st, id, d, dia, siempre) {
   // para siempre: desde el primer mes sin pagar; lo ya pagado antes no se toca
   const n = +dia.slice(8), D = occ(it, "0000-00-00", finDe(dia)), ini = D.find((x) => !isDone(st, it, x, t)) || d, en = (x) => x.slice(0, 8) + p2(Math.min(n, daysIn(x.slice(0, 7))));
   st.fa = st.fa || {};
-  for (const k of new Set(Object.keys(st.paid).concat(Object.keys(st.fd), Object.keys(st.fa)))) {
+  st.ap = st.ap || {};
+  for (const k of new Set(Object.keys(st.paid).concat(Object.keys(st.fd), Object.keys(st.fa), Object.keys(st.ap)))) {
     const x = k.slice(k.lastIndexOf("|") + 1); if (!k.startsWith(id + "|") || x < ini) continue;
     delete st.fd[k]; if (st.paid[k]) { const r = st.paid[k]; delete st.paid[k]; st.paid[keyOf(id, en(x))] = r; }
     if (k in st.fa) { const v = st.fa[k]; delete st.fa[k]; st.fa[keyOf(id, en(x))] = v; }
+    if (k in st.ap) { const v = st.ap[k]; delete st.ap[k]; st.ap[keyOf(id, en(x))] = v; }
   }
   it.start = en(ini); it.day = n; delete it.nd;
 }
@@ -338,6 +341,40 @@ function saldoInicio(st, ym, t) {
   if (s === null || ym < c) return null;
   // lo de este mes ya pagado, también por adelantado, salió de la cifra de hoy: se devuelve para no restarlo dos veces
   return monthRows(st, ym, t).filter((r) => r.status === "paid").reduce((x, r) => x - signo(r), ym === c ? s : saldoAl(st, t, finDe(addYM(ym, -1) + "-01")));
+}
+// Reparte cada ingreso entre los pagos que vienen. Cada pago sale del último dinero que llega antes de que venza;
+// si no alcanza, se guarda del anterior. Lo atrasado, si hoy no hay con qué, sale de lo primero que entre.
+function reparte(st, t, to) {
+  const c2 = (x) => Math.round(x * 100) / 100, O = openUntil(st, t, to), slots = [], faltan = [];
+  let hay = saldoHoy(st, t), de = "saldo";
+  if (hay === null) {
+    // Sin saldo puesto: lo que queda de lo último que se cobró
+    let u = ""; const by = {}; for (const it of st.items) by[it.id] = it;
+    const ve = (d) => { if (d && d <= t && d > u && d >= addDays(t, -31)) u = d; };
+    for (const k in st.paid) { const r = st.paid[k], i = k.lastIndexOf("|"), it = by[k.slice(0, i)]; if (it && it.kind === "ingreso" && !r.open && !r.skip) ve(r.on || k.slice(i + 1)); }
+    for (const m of st.moves) if (m.kind === "ingreso") ve(m.date);
+    if (u) { hay = netoHecho(st, (d) => d >= u && d <= t); de = u; }
+  }
+  if (hay !== null) slots.push({ date: t, hoy: 1, de, amount: Math.max(0, c2(hay)), inc: [], rows: [] });
+  for (const r of O) if (r.kind === "ingreso") {
+    const d = r.date < t ? t : r.date, l = slots[slots.length - 1];
+    if (l && !l.hoy && l.date === d) { l.inc.push(r); l.amount = c2(l.amount + (r.amount || 0)); } else slots.push({ date: d, amount: r.amount || 0, inc: [r], rows: [] });
+  }
+  for (const s of slots) s.free = s.amount;
+  // el mismo día, primero los grandes: así se parten menos pagos
+  const G = O.filter((r) => r.kind === "gasto").sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : (y.amount || 0) - (x.amount || 0)));
+  for (const r of G) {
+    let u = -1; slots.forEach((s, i) => { if (s.date <= r.date || s.hoy) u = i; });
+    const ord = []; for (let i = u; i >= 0; i--) ord.push(i);
+    if (r.date < t) for (let i = 0; i < slots.length; i++) if (!ord.includes(i)) ord.push(i);
+    if (r.amount == null) { if (ord.length) slots[ord[0]].rows.push({ r, a: null, ya: 0 }); continue; }
+    let q = r.amount; const P = [];
+    for (const i of ord) { const a = Math.min(q, slots[i].free); if (a > 0) { slots[i].free = c2(slots[i].free - a); q = c2(q - a); P.push([i, a]); } if (!q) break; }
+    let ac = 0; for (const [i, a] of P.sort((x, y) => x[0] - y[0])) { slots[i].rows.push({ r, a, ya: ac }); ac = c2(ac + a); }
+    if (q > 0) faltan.push({ r, a: q });
+  }
+  slots.forEach((s, i) => { const n = slots[i + 1]; for (const x of s.rows) x.luego = !!n && x.r.date >= n.date; });
+  return { slots, faltan, total: c2(faltan.reduce((x, f) => x + f.a, 0)) };
 }
 // Archivo de calendario (.ics): un evento con hora por pago y su aviso
 function hazICS(L, o) {
@@ -764,18 +801,18 @@ function lotesPegados(st) {
 function quitaPegado(st) {
   for (const L of lotesPegados(st)) for (const { src, x } of L) {
     st[src] = st[src].filter((y) => y.id !== x.id);
-    if (src === "items") for (const m of [st.paid, st.fd || {}, st.fa || {}]) for (const k in m) if (k.startsWith(x.id + "|")) delete m[k];
+    if (src === "items") for (const m of [st.paid, st.fd || {}, st.fa || {}, st.ap || {}]) for (const k in m) if (k.startsWith(x.id + "|")) delete m[k];
   }
 }
 // Al volver a pegar la nota: lo pagado, los días asignados, las tareas hechas y lo ahorrado pasan a los apuntes nuevos
 function conservaMarcas(old, st, id) {
   const viejo = new Set(st.items.map((x) => x.id)), O = old.items.filter((x) => !viejo.has(x.id)), ids = new Set(old.items.map((x) => x.id)), N = st.items.filter((x) => !ids.has(x.id));
   const eq = (a, b) => plano(a) === plano(b);
-  for (const it of O) for (const k of new Set(Object.keys(old.paid).concat(Object.keys(old.fd || {}), Object.keys(old.fa || {})))) {
+  for (const it of O) for (const k of new Set(Object.keys(old.paid).concat(Object.keys(old.fd || {}), Object.keys(old.fa || {}), Object.keys(old.ap || {})))) {
     if (!k.startsWith(it.id + "|")) continue;
     const d = k.slice(it.id.length + 1), r = old.paid[k], f = (old.fd || {})[k], C = N.filter((n) => n.kind === it.kind && eq(n.name, it.name)).flatMap((n) => occ(n, d.slice(0, 8) + "01", finDe(d)).map((x) => [n, x])).filter(([n, x]) => !st.paid[keyOf(n.id, x)]);
     const c = C.find((x) => x[1] === d) || (C.length === 1 ? C[0] : null);
-    if (c) { const q = keyOf(c[0].id, c[1]); if (r) st.paid[q] = r; if (f) { st.fd = st.fd || {}; st.fd[q] = f; } if (old.fa && k in old.fa) { st.fa = st.fa || {}; st.fa[q] = old.fa[k]; } }
+    if (c) { const q = keyOf(c[0].id, c[1]); if (r) st.paid[q] = r; if (f) { st.fd = st.fd || {}; st.fd[q] = f; } if (old.fa && k in old.fa) { st.fa = st.fa || {}; st.fa[q] = old.fa[k]; } if (old.ap && k in old.ap) { st.ap = st.ap || {}; st.ap[q] = old.ap[k]; } }
     else if (r && !r.open && !r.skip && !it.auto && r.a) st.moves.push({ id: "h" + id(), name: it.name, amount: r.a, kind: it.kind, cat: it.cat, date: r.on || d }); // ya no está en la nota, pero se pagó
   }
   for (const x of st.todos) { const o = old.todos.find((y) => y.id !== x.id && eq(y.text, x.text)); if (o && !old.todos.some((y) => y.id === x.id)) { if (o.done) x.done = true; if (o.star) x.star = true; } }
@@ -898,7 +935,7 @@ function vInicio(){const t=hoy(),ym=t.slice(0,7),s=summary(S,ym,t),h=new Date().
  H+=`<div class="hero"><div class="mut b">Pendiente en ${MES[+ym.slice(5)-1]}</div><div class="big num" style="${M(s.outPend).length>10?"font-size:"+Math.floor(560/M(s.outPend).length)+"px":""}">${M(s.outPend)}</div><div class="mut">${n?`en ${n} ${n===1?"cobro":"cobros"}${s.noAmount?` · ${s.noAmount} sin cifra`:""}`:"No te queda nada por pagar"}${pr?`. En ${MES[+sg.slice(5)-1]} te tocan ${M(pr)}`:""}</div><div class="bar"><i style="width:${s.progress*100}%"></i></div><div class="mut">Pagado <span class="num b" style="color:var(--ink)">${M(s.schedDone)}</span></div></div>
  <div class="stats"><button data-a="mesE" data-k="ingreso" data-d="${ym}"><span class="sm mut">Ingresos ${ic("lapiz")}</span><span class="num good">${M(s.inAll,0)}</span></button><button data-a="mesE" data-k="gasto" data-d="${ym}"><span class="sm mut">Egresos ${ic("lapiz")}</span><span class="num">${M(s.outAll,0)}</span></button><div><span class="sm mut">Te quedará</span><span class="num ${s.left<0?"bad":""}">${M(s.left,0)}</span></div></div>
  ${dineroH(t)}
- ${ni?`<button class="card row" style="width:100%;margin-top:14px;padding:12px 14px" data-a="row" data-k="${esc(ni.key)}" data-s="item">${tile(ni.cat)}<span class="g"><span class="sm mut" style="display:block">${ni.status==="late"?"Ingreso por confirmar":"Próximo ingreso"}</span><span class="b ell" style="display:block">${esc(ni.name)} · ${ni.nd?"sin día":fechaCorta(ni.date)}</span></span><span class="num b">${amt(ni)}</span></button>`:S.items.some(i=>i.kind==="ingreso"&&i.freq!=="una")?"":`<button class="btn q" style="background:var(--card)" data-a="nomina">Añadir mi nómina</button>`}
+ ${ni?`<button class="card row" style="width:100%;margin-top:14px;padding:12px 14px" data-a="row" data-k="${esc(ni.key)}" data-s="item">${tile(ni.cat)}<span class="g"><span class="sm mut" style="display:block">${ni.status==="late"?"Ingreso por confirmar":"Próximo ingreso"}</span><span class="b ell" style="display:block">${esc(ni.name)} · ${ni.nd?"sin día":fechaCorta(ni.date)}</span></span><span class="num b">${amt(ni)}</span></button>${repCard(t)}`:S.items.some(i=>i.kind==="ingreso"&&i.freq!=="una")?"":`<button class="btn q" style="background:var(--card)" data-a="nomina">Añadir mi nómina</button>`}
  <div class="row sp" style="margin-top:22px"><h2 style="margin:0">Próximos pagos</h2><button class="link" data-a="tab" data-k="pagos">Ver todos</button></div>`;
  H+=up.length?`<div class="leaves">${up.slice(0,10).map(r=>`<button class="leaf ${r.status}" data-a="row" data-k="${esc(r.key)}" data-s="item"><span class="m"><span>${cap(MESC[+r.date.slice(5,7)-1])}</span><span>${r.status==="late"?"Atrasado":r.nd?"":r.date===t?"Hoy":cap(DIA[toDate(r.date).getDay()].slice(0,3))}</span></span><span class="d" style="display:block${r.nd?";font-size:19px;line-height:37px;letter-spacing:0":""}">${r.nd?"Sin día":+r.date.slice(8)}</span><span class="n" style="display:block"><span class="ell b" style="display:block">${esc(r.name)}</span><span class="num mut">${amt(r)}</span></span></button>`).join("")}</div>`:empty("Nada en los próximos 45 días","Pulsa + para añadir un pago.");
  }const sf=sinFecha().filter(i=>i.kind==="gasto");if(sf.length)H+=`<button class="card row sp" style="width:100%;margin-top:12px" data-a="tab" data-k="pagos"><span class="mut">${sf.length===1?"1 pago sin fecha":sf.length+" pagos sin fecha"}</span><b class="num">${M(sum(sf,()=>true))}</b></button>`;
@@ -908,8 +945,27 @@ function vInicio(){const t=hoy(),ym=t.slice(0,7),s=summary(S,ym,t),h=new Date().
  if(solo)H+=`<h2>¿Quieres añadir más?</h2><button class="btn q" style="margin-top:0;background:var(--card)" data-a="add" data-k="pago">Un pago de cada mes</button><button class="btn q" style="background:var(--card)" data-a="nomina">Mi nómina</button>`;else if(mv.length){const d=mv[0].date,L=mv.filter(r=>r.date===d);H+=`<h2>Último día con movimientos</h2><div class="ticket"><div class="row sp"><b>${fechaRel(d,t)}</b><span class="sm mut">${L.length} ${L.length===1?"movimiento":"movimientos"}</span></div><div class="dash"></div>${L.map(r=>`<div class="row sp" style="padding:6px 0"><span class="ell">${esc(r.name)}</span><span class="num b ${r.kind==="ingreso"?"good":""}">${amt(r)}</span></div>`).join("")}<div class="dash"></div><div class="row sp"><span class="mut">Total del día</span><b class="num">${M(L.reduce((a,r)=>a+(r.kind==="ingreso"?1:-1)*(r.amount||0),0))}</b></div></div>`}
  return H}
 
+/* Repartir: cuánto de cada ingreso va a cada pago */
+const repTo=t=>finDe(addYM(t.slice(0,7),2)+"-01"),deQue=s=>s.hoy?(s.de==="saldo"?"Lo que tienes hoy":"Te queda de lo que cobraste el "+fechaCorta(s.de)):cap(fechaCorta(s.date))+" · "+[...new Set(s.inc.map(r=>r.name))].join(" y "),repSum=(s,l)=>s.rows.reduce((a,x)=>a+(!!x.luego===l?x.a||0:0),0);
+function repartirH(t){const R=reparte(S,t,repTo(t)),L=ui.rmas?R.slots:R.slots.slice(0,4);let H="";const nada=!openUntil(S,t,repTo(t)).some(r=>r.kind==="gasto");
+ if(!R.slots.some(s=>!s.hoy))H+=`<div class="card"><b style="font-size:17px">¿Cuándo te pagan?</b><p class="mut" style="margin:6px 0 0">Pon tus días de pago y te digo cuánto va a cada cosa.</p><button class="btn" data-a="nomina">Añadir mi nómina</button><button class="btn q" data-a="ringreso">Un ingreso en otra fecha</button></div>`;
+ if(nada)return H+empty("No hay pagos que cubrir","Añade tus pagos y aquí verás cómo repartir tu dinero.")+`<button class="btn q" style="background:var(--card)" data-a="add" data-k="pago">Añadir un pago</button>`;
+ if(saldoHoy(S,t)===null)H+=`<button class="btn q" style="background:var(--card);margin:0 0 14px" data-a="dinero">Contar también el dinero que tengo</button>`;
+ if(R.slots.length)H+=R.total?`<div class="card" style="margin-bottom:14px"><div class="row sp"><b>Te falta para cubrir todo</b><b class="num bad" style="font-size:19px">${M(R.total)}</b></div><p class="sm mut" style="margin:4px 0 6px">De aquí al ${fechaCorta(repTo(t))}. Esto es lo que se queda sin dinero:</p>${R.faltan.slice(0,ui.rfal?99:4).map(f=>`<button class="row sp" style="width:100%;min-height:44px;border-top:1px solid var(--line)" data-a="row" data-k="${esc(f.r.key)}" data-s="item"><span class="g ell" style="text-align:left">${esc(f.r.name)} <span class="sm mut">${f.r.nd?MES[+f.r.date.slice(5,7)-1]:fechaCorta(f.r.date)}</span></span><span class="num b">${M(f.a)}</span></button>`).join("")}${R.faltan.length>4&&!ui.rfal?`<button class="link" data-a="rfal" style="min-height:44px">Ver los ${R.faltan.length}</button>`:""}</div>`:`<div class="card row sp" style="margin-bottom:14px"><b>Te alcanza para todo</b><span class="sm mut">hasta el ${fechaCorta(repTo(t))}</span></div>`;
+ for(const s of L){const p=repSum(s,false),g=repSum(s,true),mano=s.hoy||s.date===t,T=s.amount||1,one=s.inc.length===1,sinC=s.inc.some(r=>r.amount==null),cab=`<span class="g"><span class="b" style="display:block;font-size:17px">${esc(deQue(s))}</span>${sinC?`<span class="sm bad">Toca para poner cuánto te pagan</span>`:s.inc.some(r=>r.status==="late")?`<span class="sm bad">Falta confirmar que llegó</span>`:""}</span><span class="num b" style="font-size:19px">${sinC&&!s.amount?"—":M(s.amount)}</span>`;
+  H+=`<div class="card" style="margin-bottom:14px">${s.hoy?`<button class="row sp" style="width:100%;text-align:left;min-height:44px" data-a="dinero">${cab}</button>`:one?`<button class="row sp" style="width:100%;text-align:left;min-height:44px" data-a="row" data-k="${esc(s.inc[0].key)}" data-s="item">${cab}</button>`:`<div class="row sp">${cab}</div>`}
+  <div class="rb">${[[p,"var(--acc)"],[g,"var(--ink)"],[s.free,"var(--soft)"]].map(([v,c])=>v>0?`<i style="width:${v/T*100}%;background:${c}"></i>`:"").join("")||`<i style="width:100%;background:var(--soft)"></i>`}</div>
+  <div class="stats" style="margin-top:10px;border:0">${[["Pagar",p,"var(--acc)"],["Guardar",g,"var(--ink)"],["Libre",s.free,"var(--soft)"]].map(([n,v,c])=>`<div style="padding-top:4px;padding-bottom:10px"><span class="sm mut"><span class="pt" style="background:${c}"></span>${n}</span><span class="num">${M(v,0)}</span></div>`).join("")}</div>
+  ${s.rows.length?s.rows.slice().sort((a,b)=>a.luego-b.luego).map(x=>{const r=x.r,ac=Math.round((x.ya+(x.a||0))*100)/100,on=x.a!=null&&((S.ap||{})[r.key]||0)>=ac,cu=r.date<t?`<span class="bad">Atrasado</span>`:x.luego?(r.nd?"Guárdalo para "+MES[+r.date.slice(5,7)-1]:"Guárdalo para el "+fechaCorta(r.date)):r.nd?cap(MES[+r.date.slice(5,7)-1])+", sin día":"Vence el "+fechaCorta(r.date);
+   return`<div class="item" style="border-top:1px solid var(--line)"><button class="tap" data-a="row" data-k="${esc(r.key)}" data-s="item"><span class="g"><span class="b ell" style="display:block">${esc(r.name)}</span><span class="sm mut" style="display:block">${cu}${x.a!=null&&x.a<r.amount?" · parte de "+M(r.amount):""}</span></span><span class="num b">${x.a==null?`<span class="sm bad">Pon cuánto</span>`:M(x.a)}</span></button>${mano&&x.a!=null?`<button class="ck ${on?"on":""}" data-a="apart" data-k="${esc(r.key)}" data-d="${on?x.ya:ac}" aria-pressed="${on}" aria-label="Ya aparté para ${esc(r.name)}"><i>${on?ic("check"):""}</i></button>`:""}</div>`}).join(""):`<p class="sm mut" style="margin:0">Nada que cubrir con este dinero.</p>`}${mano&&s.rows.some(x=>x.a!=null)?`<p class="sm mut" style="margin:10px 0 0">Marca el círculo cuando ya lo hayas apartado. Para marcarlo pagado, toca el nombre.</p>`:""}</div>`}
+ if(R.slots.length>4&&!ui.rmas)H+=`<button class="btn q" style="background:var(--card);margin-top:0" data-a="rmas">Ver más fechas</button>`;
+ if(R.slots.some(s=>!s.hoy))H+=`<button class="btn q" style="background:var(--card);margin-top:10px" data-a="ringreso">Añadir otro ingreso</button>`;
+ return H}
+/* En Inicio: el siguiente reparto en una línea */
+function repCard(t){const R=reparte(S,t,repTo(t)),s=R.slots.find(x=>!x.hoy&&x.amount);if(!s||!s.rows.length)return"";const p=repSum(s,false)+repSum(s,true);return`<button class="card row" style="width:100%;margin-top:10px;padding:12px 14px" data-a="verrep"><span class="g"><span class="sm mut" style="display:block">Repartir lo del ${fechaCorta(s.date)}</span><span class="b" style="display:block"><span class="num">${M(p,0)}</span> a tus pagos · <span class="num">${M(s.free,0)}</span> libre</span></span><span class="mut">${ic("r")}</span></button>`}
 function vPagos(){const t=hoy(),ym=ui.month,s=summary(S,ym,t),cur=ym===t.slice(0,7);
- let H=head("Pagos")+`<div class="seg">${[["cal","Calendario"],["lista","Movimientos"],["fijos","Fijos"]].map(([k,n])=>`<button class="${ui.seg===k?"on":""}" data-a="seg" data-k="${k}">${n}</button>`).join("")}</div>`;
+ let H=head("Pagos")+`<div class="seg s4">${[["cal","Calendario"],["rep","Repartir"],["lista","Movimientos"],["fijos","Fijos"]].map(([k,n])=>`<button class="${ui.seg===k?"on":""}" data-a="seg" data-k="${k}">${n}</button>`).join("")}</div>`;
+ if(ui.seg==="rep")return H+repartirH(t);
  if(ui.seg==="fijos"){const act=S.items.filter(i=>!(i.end&&i.end<t));const gs={};act.filter(i=>i.start).forEach(i=>{const q=i.kind+"|"+gk(i.name);(gs[q]=gs[q]||[]).push(i)});const GR=Object.entries(gs).filter(x=>x[1].length>1).map(([q,L])=>[q.slice(0,q.indexOf("|")),q.slice(q.indexOf("|")+1),L]).filter(x=>grupoInfo(x[2]).R.length),en=new Set(GR.flatMap(x=>x[2]));
   const blk=(k,n)=>{const L=act.filter(i=>!en.has(i)&&i.kind===k&&i.freq!=="una"&&activo(i,t)).sort((a,b)=>(b.amount||0)-(a.amount||0));return L.length?`<div class="row sp" style="margin-top:22px"><h2 style="margin:0">${n}</h2><span class="num b ${k==="ingreso"?"good":""}">${M(monthlyFixed({items:L},k,t))}<span class="mut sm"> al mes</span></span></div><div class="list" style="margin-top:4px">${L.map(fijoH).join("")}</div>`:""};const lue=act.filter(i=>!en.has(i)&&i.freq!=="una"&&!activo(i,t)).sort((a,b)=>a.start<b.start?-1:1);const b=blk("ingreso","Ingresos fijos")+blk("gasto","Gastos fijos")+(GR.length?`<h2>Con varios pagos</h2><p class="mut sm" style="margin:-4px 0 4px">Toca uno para ver cuánto toca cada mes.</p><div class="list">${GR.map(grupoH).join("")}</div>`:"")+(lue.length?`<h2>Más adelante</h2><div class="list">${lue.map(fijoH).join("")}</div>`:"");return H+(act.some(i=>i.kind==="ingreso"&&i.freq!=="una")?"":`<button class="btn" style="margin-top:0" data-a="nomina">Añadir mi nómina</button>`)+(b||empty("Aún no hay fijos","Lo que se repite cada mes aparecerá aquí."))}
  const step=`<button class="ib" style="background:var(--card2)" data-a="mon" data-k="-1" aria-label="Mes anterior">${ic("l")}</button><button class="ib" style="background:var(--card2)" data-a="mon" data-k="1" aria-label="Mes siguiente">${ic("r")}</button>`;
@@ -1107,6 +1163,9 @@ const A={
  mrow(i){const r=F.L[+i];if(!mesGuarda())return;const s=r.src;A.row(r.key,{dataset:{s}})},
  madd(k){if(!mesGuarda())return;const c=hoy().slice(0,7);openForm({type:k,date:F.ym>c?F.ym+"-01":F.ym<c?finDe(F.ym+"-01"):hoy()})},
  dinero(){const c=S.settings.saldo,h=saldoHoy(S,hoy());F={};sheet(sh("Cuánto dinero tengo")+`<p class="mut" style="margin:0">Suma lo que tienes hoy en tus cuentas y en efectivo. De ahí la app suma lo que cobras y resta lo que pagas.</p><form data-f="din"><input class="amt" name="amount" inputmode="decimal" placeholder="${fmt(0,S.settings.cur)}" value="${h>0?esc(val(h)):""}" aria-label="Dinero que tienes hoy"><div class="err" id="err" role="alert"></div><button class="btn">Guardar</button></form>${c?`<button class="btn x" data-a="dinno">Dejar de usar mi saldo</button>`:""}`)},
+ verrep(){ui.seg="rep";A.tab("pagos")},rmas(){ui.rmas=1;render()},rfal(){ui.rfal=1;render()},
+ ringreso(){openForm({type:"ingreso",cat:"otrosing",date:addDays(hoy(),1)})},
+ apart(k,e){S.ap=S.ap||{};const v=+e.dataset.d;if(v)S.ap[k]=v;else delete S.ap[k];save();render()},
  movs(){ui.seg="lista";A.tab("pagos")},
  mas(k){const s=+k,h=saldoHoy(S,hoy());F={s,h};sheet(sh(s>0?"Sumar dinero":"Restar dinero")+`<form data-f="mas" autocomplete="off"><input class="amt" name="amount" inputmode="decimal" placeholder="${fmt(0,S.settings.cur)}" aria-label="Cantidad"><div class="mut" id="queda" style="text-align:center;margin:-4px 0 14px">Tienes ${fmt(h,S.settings.cur)}</div><input class="txt" name="name" maxlength="80" placeholder="${s>0?"De qué es (opcional)":"En qué se fue (opcional)"}" aria-label="Nombre"><div class="err" id="err" role="alert"></div><button class="btn">${s>0?"Sumar":"Restar"}</button></form>`);$("form[data-f=mas]").elements.amount.focus()},
  dinno(){const u=snap();delete S.settings.saldo;save();close();render();toast("Listo",u)},
@@ -1145,7 +1204,7 @@ const A={
  edit(k){const it=S.items.find(x=>x.id===k),t=hoy(),nx=occ(it,"0000-00-00",addDays(t,800)).find(d=>!isDone(S,it,d,t))||it.start;openForm({itemId:k,type:it.kind==="ingreso"?"ingreso":"pago",name:it.name,amount:val(it.amount),cat:it.cat,date:it.freq==="dias"?it.start:nx,date0:it.freq==="dias"?it.start:nx,date1:nx,days:it.days?it.days.slice():null,wk:!!it.wk,freq:it.freq,freq0:it.freq,auto:it.auto,end:it.end||"",note:it.note||"",catSet:true})},
  delitem(){const id=F.itemId,it=S.items.find(x=>x.id===id),h=Object.keys(S.paid).some(k=>split(k)[0]===it);sheet(sh("Eliminar "+esc(it.name))+(h&&it.freq!=="una"?`<button class="btn" data-a="stop">Dejar de repetir y guardar lo ya pagado</button>`:"")+`<button class="btn x" data-a="delall">Eliminar todo, también su historial</button><button class="btn q" data-a="close">Cancelar</button>`);F={itemId:id}},
  stop(){const u=snap(),it=S.items.find(x=>x.id===F.itemId);it.end=addDays(hoy(),-1);if(it.auto&&isDone(S,it,hoy(),hoy()))it.end=hoy();save();close();render();toast("Ya no se repetirá",u)},
- delall(){const u=snap(),id=F.itemId;S.items=S.items.filter(x=>x.id!==id);for(const m of[S.paid,S.fd||{},S.fa||{}])for(const k in m)if(k.startsWith(id+"|"))delete m[k];save();close();render();toast("Eliminado",u)},
+ delall(){const u=snap(),id=F.itemId;S.items=S.items.filter(x=>x.id!==id);for(const m of[S.paid,S.fd||{},S.fa||{},S.ap||{}])for(const k in m)if(k.startsWith(id+"|"))delete m[k];save();close();render();toast("Eliminado",u)},
  delmove(){const u=snap(),id=F.id;S.moves=S.moves.filter(x=>x.id!==id);save();close();render();toast("Eliminado",u)},
  deltodo(){const u=snap(),id=F.id;S.todos=S.todos.filter(x=>x.id!==id);save();close();render();toast("Eliminada",u)},
  tdone(k){const u=snap(),x=S.todos.find(x=>x.id===k);if(x.rep&&!x.done){const b=x.due&&x.due>hoy()?x.due:hoy();x.due=FREQ_D[x.rep]?addDays(b,FREQ_D[x.rep]):addMonths(b,FREQ_M[x.rep]||1);save();render();return toast("Hecha. Vuelve el "+fechaCorta(x.due),u)}x.done=!x.done;save();render();toast(x.done?"Hecha":"Reabierta",u)},

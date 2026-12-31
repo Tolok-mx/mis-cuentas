@@ -363,18 +363,18 @@ function lotesPegados(st) {
 function quitaPegado(st) {
   for (const L of lotesPegados(st)) for (const { src, x } of L) {
     st[src] = st[src].filter((y) => y.id !== x.id);
-    if (src === "items") for (const m of [st.paid, st.fd || {}, st.fa || {}]) for (const k in m) if (k.startsWith(x.id + "|")) delete m[k];
+    if (src === "items") for (const m of [st.paid, st.fd || {}, st.fa || {}, st.ap || {}]) for (const k in m) if (k.startsWith(x.id + "|")) delete m[k];
   }
 }
 // Al volver a pegar la nota: lo pagado, los días asignados, las tareas hechas y lo ahorrado pasan a los apuntes nuevos
 function conservaMarcas(old, st, id) {
   const viejo = new Set(st.items.map((x) => x.id)), O = old.items.filter((x) => !viejo.has(x.id)), ids = new Set(old.items.map((x) => x.id)), N = st.items.filter((x) => !ids.has(x.id));
   const eq = (a, b) => plano(a) === plano(b);
-  for (const it of O) for (const k of new Set(Object.keys(old.paid).concat(Object.keys(old.fd || {}), Object.keys(old.fa || {})))) {
+  for (const it of O) for (const k of new Set(Object.keys(old.paid).concat(Object.keys(old.fd || {}), Object.keys(old.fa || {}), Object.keys(old.ap || {})))) {
     if (!k.startsWith(it.id + "|")) continue;
     const d = k.slice(it.id.length + 1), r = old.paid[k], f = (old.fd || {})[k], C = N.filter((n) => n.kind === it.kind && eq(n.name, it.name)).flatMap((n) => occ(n, d.slice(0, 8) + "01", finDe(d)).map((x) => [n, x])).filter(([n, x]) => !st.paid[keyOf(n.id, x)]);
     const c = C.find((x) => x[1] === d) || (C.length === 1 ? C[0] : null);
-    if (c) { const q = keyOf(c[0].id, c[1]); if (r) st.paid[q] = r; if (f) { st.fd = st.fd || {}; st.fd[q] = f; } if (old.fa && k in old.fa) { st.fa = st.fa || {}; st.fa[q] = old.fa[k]; } }
+    if (c) { const q = keyOf(c[0].id, c[1]); if (r) st.paid[q] = r; if (f) { st.fd = st.fd || {}; st.fd[q] = f; } if (old.fa && k in old.fa) { st.fa = st.fa || {}; st.fa[q] = old.fa[k]; } if (old.ap && k in old.ap) { st.ap = st.ap || {}; st.ap[q] = old.ap[k]; } }
     else if (r && !r.open && !r.skip && !it.auto && r.a) st.moves.push({ id: "h" + id(), name: it.name, amount: r.a, kind: it.kind, cat: it.cat, date: r.on || d }); // ya no está en la nota, pero se pagó
   }
   for (const x of st.todos) { const o = old.todos.find((y) => y.id !== x.id && eq(y.text, x.text)); if (o && !old.todos.some((y) => y.id === x.id)) { if (o.done) x.done = true; if (o.star) x.star = true; } }
