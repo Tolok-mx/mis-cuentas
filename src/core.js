@@ -63,6 +63,21 @@ function parseAmount(s) {
   return isFinite(v) ? Math.round(v * 100) / 100 : null;
 }
 
+// Comas de miles mientras se escribe. v: texto nuevo, prev: el anterior, c: cursor, coma: el decimal se escribió con coma
+function conComas(v, prev, c, coma) {
+  const dig = (s) => s.replace(/[^\d.]/g, "");
+  if (v.length - prev.length > 1 && /[.,]/.test(v)) { const n = parseAmount(v); v = n === null ? "" : String(n); c = v.length; coma = false; } // pegado
+  else if (v.length === prev.length + 1 && v[c - 1] === "," && !v.includes(".")) { v = v.slice(0, c - 1) + "." + v.slice(c); coma = true; }
+  else if (v.length === prev.length - 1 && prev[c] === "," && dig(v) === dig(prev)) { v = v.slice(0, c - 1) + v.slice(c); c--; } // borrar la coma borra la cifra de antes
+  let der = dig(v.slice(c)).length, s = dig(v), i = s.indexOf("."), d = i < 0 ? null : s.slice(i + 1).replace(/\./g, ""), e = i < 0 ? s : s.slice(0, i);
+  if (d !== null && d.length > 2) { if (coma) { e += d; d = null; } else { der = Math.max(0, der - (d.length - 2)); d = d.slice(0, 2); } } // "5,000" escrito a mano son miles
+  if (d === null) coma = false;
+  e = e.replace(/^0+(?=\d)/, ""); if (!e && d !== null) e = "0";
+  const o = e.replace(/\B(?=(\d{3})+$)/g, ",") + (d === null ? "" : "." + d);
+  let p = o.length; while (p > 0 && der > 0) { p--; if (o[p] !== ",") der--; }
+  if (o[p - 1] === ",") p--;
+  return { v: o, c: p, coma };
+}
 const emptyState = () => ({
   v: 1, settings: { name: "", cur: "MXN", notify: true, before: 1, hour: 9, hide: false },
   items: [], paid: {}, moves: [], budgets: {}, todos: [], goals: [], fd: {}, fa: {},

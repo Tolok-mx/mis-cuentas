@@ -3,7 +3,7 @@ import { readFileSync as R, writeFileSync as W } from "node:fs";
 import assert from "node:assert/strict";
 const d = new URL(".", import.meta.url), core = R(new URL("core.js", d), "utf8"), js = R(new URL("../Mis Cuentas.js", d), "utf8");
 const AF = Object.getPrototypeOf(async () => {}).constructor;
-const K = new Function(core + ";return {occ,settle,openUntil,summary,monthRows,fmt,parseAmount,emptyState,demoState,addMonths,monthlyFixed,saldoDiario,asignaDia,hoy,cambiaMonto,ponSaldo,saldoHoy,saldoAl,saldoInicio,hazICS}")();
+const K = new Function(core + ";return {occ,settle,openUntil,summary,monthRows,fmt,parseAmount,emptyState,demoState,addMonths,monthlyFixed,saldoDiario,asignaDia,hoy,cambiaMonto,ponSaldo,saldoHoy,saldoAl,saldoInicio,hazICS,conComas}")();
 
 assert.equal(K.fmt(1151.95, "EUR"), "1.151,95 €"); assert.equal(K.fmt(-3, "USD"), "−$3.00"); assert.equal(K.fmt(12000, "COP"), "$12.000");
 assert.deepEqual(["1.234,56", "1,234.56", "12.5", "1.234", "", "abc", "0,5"].map(K.parseAmount), [1234.56, 1234.56, 12.5, 1234, null, null, 0.5]);
@@ -59,6 +59,13 @@ s.paid["a|2026-12-05"] = { open: true }; K.settle(s, t); assert.equal(K.summary(
   const c = K.hazICS([{ uid: "r|2027-02-20", date: "2027-02-20", title: "Pagar Renta; ñandú, ".repeat(6), desc: "" }], { before: 1, hour: 9, now: new Date("2027-01-10T12:00:00Z") });
   assert(c.startsWith("BEGIN:VCALENDAR\r\n") && c.endsWith("END:VCALENDAR\r\n") && c.includes("UID:r-2027-02-20@mis-cuentas") && c.includes("DTSTART:20270220T090000") && c.includes("TRIGGER:-P1D") && c.includes("\\;") && !c.includes("TRIGGER:-P0D"));
   assert(c.split("\r\n").every((l) => Buffer.byteLength(l) <= 75)); assert.equal((c.match(/BEGIN:VALARM/g) || []).length, 2);
+}
+{ // comas al escribir, tecla por tecla ("<" borra)
+  const tec = (q, ini = "") => { let v = ini, coma = false; for (const k of q) { const n = k === "<" ? v.slice(0, -1) : v + k, r = K.conComas(n, v, n.length, coma); v = r.v; coma = r.coma; assert.equal(r.c, v.length); } return v; };
+  for (const [q, w] of [["7000", "7,000"], ["1234567", "1,234,567"], ["2304.56", "2,304.56"], ["2304.569", "2,304.56"], ["5,000", "5,000"], ["12,5", "12.5"], ["1,234,567", "1,234,567"], ["7000<", "700"], ["7000<<<<", ""], [".5", "0.5"], ["007", "7"], ["12a3", "123"], ["1..5", "1.5"]]) assert.equal(tec(q), w, q);
+  const r = (v, p, c) => { const x = K.conComas(v, p, c); return x.v + "|" + x.c; };
+  assert.equal(r("19,000", "1,000", 2), "19,000|2"); assert.equal(r("1,2000", "1,000", 3), "12,000|2"); assert.equal(r("5000", "5,000", 1), "0|0"); assert.equal(r("12000", "12,000", 2), "1,000|1"); assert.equal(r("$2,304.56", "", 9), "2,304.56|8"); assert.equal(r("12000", "", 5), "12,000|6");
+  for (const n of [5000, 2304.56, 0.5, 19799.4, 1234567.89, 12]) assert.equal(K.parseAmount(K.conComas(String(n), "", 0).v), n);
 }
 console.log("Lógica: bien");
 
