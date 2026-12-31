@@ -1,6 +1,6 @@
 import { readFileSync as R } from "node:fs"; import assert from "node:assert/strict";
 const d = new URL(".", import.meta.url), f = (n) => R(new URL(n, d), "utf8");
-const K = new Function(f("core.js") + f("notes.js") + ";return {parseNotes,applyNotes,emptyState,occ,summary}")();
+const K = new Function(f("core.js") + f("notes.js") + ";return {parseNotes,applyNotes,reorgRows,applyReorg,emptyState,occ,summary}")();
 const t = "2026-12-31", go = (s, st = K.emptyState()) => K.parseNotes(s, t, st);
 const s = (o) => [o.type, o.name, o.amount, o.date, o.freq, o.cat].join("|");
 const T = {
@@ -31,6 +31,62 @@ const T = {
   "Uber 85 hoy": "gasto|Uber|85|2026-12-31|una|transporte",
 };
 let bad = 0;
+const OLD = {
+  "Gasté 350 en tacos ayer": "gasto|Tacos|350||una|restaurantes", "Súper 1,250": "gasto|Súper|1250||una|comida", "Netflix 299": "pago|Netflix|299||mensual|suscripciones",
+  "Renta $7,800 día 1": "pago|Renta|7800|2027-01-01|mensual|hogar", "Llamar al banco mañana": "tarea|Llamar al banco mañana|||una|", "Juan me debe 500": "ingreso|Juan me debe|500||una|otrosing",
+  "Zapatos 900 15 de marzo": "gasto|Zapatos|900|2026-03-15|una|compras", "Ahorrar 20000 para viaje a Cancún": "meta|Viaje a Cancún|20000||una|otros",
+  "Meta: enganche del coche $60,000 llevo 12 mil": "meta|Enganche del coche|60000||una|otros", "Ahorro 5000": "meta|Ahorro|||una|otros",
+};
+for (const k in OLD) { const g = K.parseNotes(k, t, K.emptyState(), true).rows.map(s).join(" ++ "); if (g !== OLD[k]) { bad++; console.log("FALLO antes", k, "\n   ", g, "\n   ", OLD[k]); } }
+{
+  const nota = `NOVIEMBRE
+Súper 1200
+Luz 540 día 12
+Diciembre
+Cena 480
+GASTOS FIJOS
+Renta 7800 día 1
+Spotify 139
+DEUDAS
+Tarjeta Banamex 4500
+Debo a Luis 300
+Me deben:
+Ana 200
+METAS 2027
+Viaje a Japón 80,000 / llevo 15,000
+Moto 5000 de 30000
+Leer 12 libros
+Fondo de emergencia 50 mil para diciembre 2027
+Presupuesto
+Comida 3500
+Pendientes
+Renovar la INE
+Escuela:
+Pagar inscripción
+Presupuesto
+Ocio 500
+Octubre
+Tacos 90`;
+  const r = K.parseNotes(nota, t, K.emptyState(), true).rows, g = r.map((o) => [o.type, o.name, o.amount, o.saved ?? "", o.date, o.freq, o.nd || "", o.pend || "", o.g || ""].join("|"));
+  const w = ["gasto|Súper|1200||2026-11-01|una|1||", "gasto|Luz|540||2026-11-12|una|||", "gasto|Cena|480||2026-12-01|una|1||", "pago|Renta|7800||2027-01-01|mensual|||", "pago|Spotify|139|||mensual|||", "pago|Tarjeta Banamex|4500|||una|||", "pago|Luis|300|||una|||", "ingreso|Ana|200|||una||1|",
+    "meta|Viaje a Japón|80000|15000||una|||", "meta|Moto|30000|5000||una|||", "meta|Leer 12 libros||0||una|||", "meta|Fondo de emergencia|50000|0|2027-12-31|una|||", "presupuesto|Comida|3500|||una|||", "tarea|Renovar la INE||||una|||", "tarea|Pagar inscripción||||una|||Escuela", "presupuesto|Ocio|500|||una|||", "gasto|Tacos|90||2026-10-01|una|1||"];
+  for (let i = 0; i < Math.max(g.length, w.length); i++) if (g[i] !== w[i]) { bad++; console.log("FALLO nota\n   ", g[i], "\n   ", w[i]); }
+  const st = K.emptyState(); let n = 0; K.applyNotes(r, st, t, () => "z" + n++);
+  const c = [st.items.length, st.moves.length, st.goals.length, st.todos.length, st.budgets.comida, K.summary(st, "2026-12", t).outDone]; if (String(c) !== "5,4,4,2,3500,480") { bad++; console.log("FALLO guardar", c); }
+  if (!K.parseNotes(nota, t, st, true).rows.filter((x) => x.type !== "presupuesto").every((x) => !x.on)) { bad++; console.log("FALLO duplicados"); }
+}
+{ // lo que guardó la versión anterior
+  const T0 = new Date(2026, 11, 31, 12).getTime(); let n = 0; const id = () => (T0 + (n++ >> 2)).toString(36) + "ab" + n.toString(36), st = K.emptyState();
+  st.items = [{ id: id(), name: "Renta", amount: 7800, kind: "gasto", cat: "hogar", freq: "mensual", auto: true, start: "2027-01-01", day: 1, end: "" }, { id: id(), name: "Netflix", amount: 299, kind: "gasto", cat: "suscripciones", freq: "mensual", auto: true, start: "2027-01-01", end: "" }];
+  st.moves = [{ id: id(), name: "Súper", amount: 1200, kind: "gasto", cat: "comida", date: t }, { id: id(), name: "Viaje a Cancún", amount: 20000, kind: "gasto", cat: "viajes", date: t }, { id: id(), name: "Zapatos", amount: 900, kind: "gasto", cat: "compras", date: "2026-11-15" }];
+  st.todos = [{ id: id(), text: "METAS", due: "", done: false }, { id: id(), text: "Leer 12 libros", due: "", done: false }, { id: id(), text: "Llamar a Ana", due: "", done: false }];
+  st.moves.push({ id: (T0 + 9e6).toString(36) + "zz", name: "Café a mano", amount: 40, kind: "gasto", cat: "restaurantes", date: t });
+  st.paid[st.items[0].id + "|2027-01-01"] = { a: 7800, on: "2027-01-01" };
+  const r = K.reorgRows(st, t); K.applyReorg(r, st, t, id);
+  const c = JSON.stringify([st.items.map((x) => x.name + x.start), st.moves.map((x) => x.name + x.date), st.todos.map((x) => x.text), st.goals.map((x) => x.name + x.target), Object.keys(st.paid).length]);
+  const w = JSON.stringify([["Renta2027-01-01", "Netflix"], ["Zapatos2026-11-15", "Café a mano2026-12-31", "Súper"].sort(), ["Llamar a Ana"], ["Viaje a Cancún20000", "Leer 12 librosnull"].sort(), 1]);
+  const srt = JSON.parse(c); srt[1].sort(); srt[3].sort(); if (JSON.stringify(srt) !== w) { bad++; console.log("FALLO reacomodar\n   ", JSON.stringify(srt), "\n   ", w); }
+}
 for (const k in T) { const r = go(k).rows; const g = r.map(s).join(" ++ "); if (T[k] === null) console.log("·", k, "=>", g); else if (g !== T[k]) { bad++; console.log("FALLO", k, "\n   ", g, "\n   ", T[k]); } }
 const many = (x) => go(x).rows.map(s);
 const eq = (a, b) => { try { assert.deepEqual(a, b); } catch { bad++; console.log("FALLO", a, b); } };
@@ -44,5 +100,5 @@ const st = K.emptyState(); let n = 0; const note = "Netflix 299 día 5\nSúper 5
 K.applyNotes(go(note).rows, st, t, () => "i" + n++); eq([st.items.length, st.moves.length, st.todos.length], [2, 1, 1]);
 eq(go(note, st).rows.every((r) => !r.on), true);
 eq(K.occ(st.items[1], "2027-02-01", "2027-04-30"), ["2027-02-28", "2027-03-31", "2027-04-30"]);
-for (let i = 0; i < 3000; i++) go(Array.from({ length: 30 }, () => "aé1 9$/-.,:()díacadael€%ñ[*+?\\\n"[Math.random() * 32 | 0]).join(""));
+for (let i = 0; i < 1500; i++) for (const ol of [true, false]) K.parseNotes(Array.from({ length: 30 }, () => "aé1 9$/-.,:()díacadael€%ñ[*+?\\\n"[Math.random() * 32 | 0]).join(""), t, K.emptyState(), ol);
 console.log(bad ? bad + " fallos" : "Notas: bien"); process.exit(bad ? 1 : 0);

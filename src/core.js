@@ -65,7 +65,7 @@ function parseAmount(s) {
 
 const emptyState = () => ({
   v: 1, settings: { name: "", cur: "MXN", notify: true, before: 1, hour: 9, hide: false },
-  items: [], paid: {}, moves: [], budgets: {}, todos: [],
+  items: [], paid: {}, moves: [], budgets: {}, todos: [], goals: [],
 });
 function normalize(s) {
   const e = emptyState();
@@ -76,6 +76,7 @@ function normalize(s) {
 // Fechas de un pago programado entre from y to, ambas incluidas
 function occ(it, from, to) {
   const out = [];
+  if (!it.start) return out; // apuntado sin fecha
   const end = it.end && it.end < to ? it.end : to;
   for (let k = 0; k < 3000; k++) {
     const d = it.freq === "una" ? it.start : FREQ_D[it.freq] ? addDays(it.start, k * FREQ_D[it.freq]) : addMonths(it.day ? it.start.slice(0, 8) + p2(it.day) : it.start, k * FREQ_M[it.freq]);
@@ -127,7 +128,7 @@ function monthRows(st, ym, t) {
     const auto = !r && it.auto && d <= t;
     rows.push({ src: "item", key: k, id: it.id, name: it.name, amount: it.amount, kind: it.kind, cat: it.cat, due: d, date: d, status: auto ? "paid" : d < t ? "late" : "pending" });
   }
-  for (const m of st.moves) if (m.date >= a && m.date <= b) rows.push({ src: "move", key: m.id, id: m.id, name: m.name, amount: m.amount, kind: m.kind, cat: m.cat, due: m.date, date: m.date, status: "paid" });
+  for (const m of st.moves) if (m.date >= a && m.date <= b) rows.push({ src: "move", key: m.id, id: m.id, name: m.name, amount: m.amount, kind: m.kind, cat: m.cat, due: m.date, date: m.date, status: "paid", nd: m.nd });
   return rows.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
 }
 const sum = (rows, f) => rows.reduce((s, r) => (f(r) ? s + (r.amount || 0) : s), 0);
