@@ -3,7 +3,7 @@ import { readFileSync as R, writeFileSync as W } from "node:fs";
 import assert from "node:assert/strict";
 const d = new URL(".", import.meta.url), core = R(new URL("core.js", d), "utf8"), js = R(new URL("../Mis Cuentas.js", d), "utf8");
 const AF = Object.getPrototypeOf(async () => {}).constructor;
-const K = new Function(core + ";return {occ,settle,openUntil,summary,monthRows,fmt,parseAmount,emptyState,demoState,addMonths,monthlyFixed}")();
+const K = new Function(core + ";return {occ,settle,openUntil,summary,monthRows,fmt,parseAmount,emptyState,demoState,addMonths,monthlyFixed,saldoDiario,asignaDia,hoy}")();
 
 assert.equal(K.fmt(1151.95, "EUR"), "1.151,95 €"); assert.equal(K.fmt(-3, "USD"), "−$3.00"); assert.equal(K.fmt(12000, "COP"), "$12.000");
 assert.deepEqual(["1.234,56", "1,234.56", "12.5", "1.234", "", "abc", "0,5"].map(K.parseAmount), [1234.56, 1234.56, 12.5, 1234, null, null, 0.5]);
@@ -22,6 +22,30 @@ s.items[0].amount = 120; assert.equal(K.summary(s, "2026-12", t).outDone, 100); 
 s.paid["b|2026-11-20"] = { a: 50, on: t }; q = K.summary(s, "2026-12", t);
 assert.deepEqual([q.outPend, q.outDone, q.left], [0, 150, 850]); assert.equal(K.summary(s, "2026-11", t).outPend, 0);
 s.paid["a|2026-12-05"] = { open: true }; K.settle(s, t); assert.equal(K.summary(s, "2026-12", t).outPend, 120);
+{ // nómina con días elegidos
+  const n = { id: "n", name: "Nómina", amount: 5000, kind: "ingreso", cat: "nomina", freq: "dias", days: [31, 15], auto: true, start: "2027-01-10", end: "" };
+  assert.deepEqual(K.occ(n, "2027-01-01", "2027-02-28"), ["2027-01-15", "2027-01-31", "2027-02-15", "2027-02-28"]);
+  assert.deepEqual(K.occ({ ...n, wk: 1 }, "2027-01-01", "2027-02-28"), ["2027-01-15", "2027-01-29", "2027-02-15", "2027-02-26"]);
+  assert.deepEqual(K.occ({ ...n, days: [1], wk: 1 }, "2027-04-01", "2027-05-31"), ["2027-04-01", "2027-04-30"]); // 1 de mayo es sábado
+  assert.deepEqual(K.occ({ ...n, end: "2027-02-20" }, "2027-02-01", "2027-12-31"), ["2027-02-15"]);
+  const z = K.emptyState(); z.items = [n, { id: "g", name: "Renta", amount: 6000, kind: "gasto", cat: "hogar", freq: "mensual", auto: false, start: "2027-01-05" }];
+  const e = K.summary(z, "2027-01", "2027-01-16"), f = K.summary(z, "2027-02", "2027-01-16");
+  assert.deepEqual([e.inDone, e.inPend, e.inAll, e.outAll, e.net], [5000, 5000, 10000, 6000, 4000]); assert.deepEqual([f.inAll, f.outAll, f.net], [10000, 6000, 4000]);
+  assert.equal(K.monthlyFixed(z, "ingreso", "2027-01-16"), 10000);
+  const D = K.saldoDiario(f, "2027-02", "2027-01-16"); assert.deepEqual([D[3], D[4], D[14], D[27], D.length], [0, -6000, -1000, 4000, 28]);
+  const E = K.saldoDiario(e, "2027-01", "2027-01-16"); assert.deepEqual([E[14], E[15], E[30]], [5000, -1000, 4000]); // lo atrasado cuenta hoy
+  K.settle(z, "2027-02-20"); assert.equal(K.summary(z, "2027-01", "2027-02-20").inDone, 10000);
+}
+{ // asignar un fijo a un día: ni se duplica ni cambia el total
+  const t = "2027-01-10", mk = () => { const z = K.emptyState(); z.items = [{ id: "s", name: "Salida", amount: 900, kind: "gasto", cat: "ocio", freq: "mensual", auto: false, start: "2027-01-31", day: 31, nd: 1, end: "" }]; return z; };
+  const v = (z, ym) => K.monthRows(z, ym, t).map((r) => r.date + (r.nd ? "?" : "") + r.status[0]).join();
+  let z = mk(); assert.equal(v(z, "2027-01"), "2027-01-31?p"); K.asignaDia(z, "s", "2027-01-31", "2027-01-17");
+  assert.deepEqual([v(z, "2027-01"), v(z, "2027-02"), K.summary(z, "2027-01", t).outPend], ["2027-01-17p", "2027-02-28?p", 900]);
+  assert.equal(K.openUntil(z, t, "2027-01-20").length, 1); z.paid["s|2027-01-31"] = { a: 900, on: t }; assert.equal(v(z, "2027-01"), "2027-01-17p"); assert.equal(K.summary(z, "2027-01", t).outPend, 0);
+  K.asignaDia(z, "s", "2027-02-28", "2027-02-12", true); assert.deepEqual([v(z, "2027-01"), v(z, "2027-02"), v(z, "2027-03")], ["2027-01-17p", "2027-02-12p", "2027-03-12p"]); assert.equal(K.summary(z, "2027-01", t).outAll, 900);
+  z = mk(); z.items[0].auto = true; K.asignaDia(z, "s", "2027-01-31", "2027-01-09"); K.settle(z, t); assert.equal(K.summary(z, "2027-01", t).outDone, 900); K.settle(z, "2027-02-01"); assert.equal(Object.keys(z.paid).length, 1);
+  z = mk(); z.items[0].start = ""; delete z.items[0].day; K.asignaDia(z, "s", "", "2027-01-20"); assert.equal(v(z, "2027-02"), "2027-02-20p");
+}
 console.log("Lógica: bien");
 
 // --- Imitación de Scriptable que dibuja el widget en HTML ---

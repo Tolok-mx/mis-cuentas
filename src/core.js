@@ -10,7 +10,7 @@ const CATS_IN = {
   nomina: ["Nómina", "#1F9D5B"], freelance: ["Trabajos", "#2C7FB8"], ventas: ["Ventas", "#B8892C"], otrosing: ["Otros ingresos", "#7C869C"],
 };
 const FREQ = {
-  una: "Una vez", semanal: "Cada semana", quincenal: "Cada 2 semanas", mensual: "Cada mes", bimestral: "Cada 2 meses",
+  una: "Una vez", dias: "Días del mes que elijo", semanal: "Cada semana", quincenal: "Cada 2 semanas", mensual: "Cada mes", bimestral: "Cada 2 meses",
   trimestral: "Cada 3 meses", semestral: "Cada 6 meses", anual: "Cada año",
 };
 const FREQ_M = { mensual: 1, bimestral: 2, trimestral: 3, semestral: 6, anual: 12 };
@@ -65,7 +65,7 @@ function parseAmount(s) {
 
 const emptyState = () => ({
   v: 1, settings: { name: "", cur: "MXN", notify: true, before: 1, hour: 9, hide: false },
-  items: [], paid: {}, moves: [], budgets: {}, todos: [], goals: [],
+  items: [], paid: {}, moves: [], budgets: {}, todos: [], goals: [], fd: {},
 });
 function normalize(s) {
   const e = emptyState();
@@ -73,11 +73,22 @@ function normalize(s) {
   return { ...e, ...s, settings: { ...e.settings, ...s.settings, cur: "MXN" } };
 }
 
+// Días del mes elegidos; el 31 significa "último día"
+const diasDe = (it) => (it.days && it.days.length ? [...it.days].sort((a, b) => a - b) : [it.day || +it.start.slice(8)]);
 // Fechas de un pago programado entre from y to, ambas incluidas
 function occ(it, from, to) {
   const out = [];
   if (!it.start) return out; // apuntado sin fecha
   const end = it.end && it.end < to ? it.end : to;
+  if (it.freq === "dias") {
+    const D = diasDe(it), lim = addYM(end.slice(0, 7), 1); // un mes más: el día 1 puede adelantarse al viernes anterior
+    for (let m = it.start.slice(0, 7); m <= lim; m = addYM(m, 1)) for (const n of D) {
+      let d = m + "-" + p2(Math.min(n, daysIn(m)));
+      if (it.wk) { const w = toDate(d).getDay(); if (w === 6 || w === 0) d = addDays(d, w === 6 ? -1 : -2); }
+      if (d >= it.start && d >= from && d <= end && !out.includes(d)) out.push(d);
+    }
+    return out.sort();
+  }
   for (let k = 0; k < 3000; k++) {
     const d = it.freq === "una" ? it.start : FREQ_D[it.freq] ? addDays(it.start, k * FREQ_D[it.freq]) : addMonths(it.day ? it.start.slice(0, 8) + p2(it.day) : it.start, k * FREQ_M[it.freq]);
     if (d > end) break;
@@ -87,16 +98,35 @@ function occ(it, from, to) {
   return out;
 }
 const keyOf = (id, d) => id + "|" + d;
-const isDone = (st, it, d, t) => { const r = st.paid[keyOf(it.id, d)]; return r ? !r.open : !!it.auto && d <= t; };
+// Día asignado a mano a un pago concreto, siempre dentro de su mes; si no hay, el suyo
+const diaDe = (st, k, d) => (st.fd && st.fd[k]) || d;
+const finDe = (d) => d.slice(0, 8) + p2(daysIn(d.slice(0, 7)));
+const isDone = (st, it, d, t) => { const k = keyOf(it.id, d), r = st.paid[k]; return r ? !r.open : !!it.auto && diaDe(st, k, d) <= t; };
+function asignaDia(st, id, d, dia, siempre) {
+  const it = st.items.find((x) => x.id === id), t = hoy();
+  st.fd = st.fd || {};
+  if (!d || it.freq === "una") { // sin fecha, o un pago suelto: esa es su fecha
+    if (it.freq !== "una") it.day = +dia.slice(8);
+    it.start = dia; delete it.nd; if (d) delete st.paid[keyOf(id, d)]; return;
+  }
+  if (!siempre) { const k = keyOf(id, d); if (dia === d && !it.nd) delete st.fd[k]; else st.fd[k] = dia; return; }
+  // para siempre: desde el primer mes sin pagar; lo ya pagado antes no se toca
+  const n = +dia.slice(8), D = occ(it, "0000-00-00", finDe(dia)), ini = D.find((x) => !isDone(st, it, x, t)) || d, en = (x) => x.slice(0, 8) + p2(Math.min(n, daysIn(x.slice(0, 7))));
+  for (const k of Object.keys(st.paid).concat(Object.keys(st.fd))) {
+    const x = k.slice(k.lastIndexOf("|") + 1); if (!k.startsWith(id + "|") || x < ini) continue;
+    delete st.fd[k]; if (st.paid[k]) { const r = st.paid[k]; delete st.paid[k]; st.paid[keyOf(id, en(x))] = r; }
+  }
+  it.start = en(ini); it.day = n; delete it.nd;
+}
 
 // Congela los domiciliados ya vencidos: cambiar el importe después no altera el historial
 function settle(st, t) {
   let n = 0;
   for (const it of st.items) {
     if (!it.auto) continue;
-    for (const d of occ(it, "0000-00-00", t)) {
-      const k = keyOf(it.id, d);
-      if (!st.paid[k]) { st.paid[k] = { a: it.amount, on: d }; n++; }
+    for (const d of occ(it, "0000-00-00", finDe(t))) {
+      const k = keyOf(it.id, d), x = diaDe(st, k, d);
+      if (x <= t && !st.paid[k]) { st.paid[k] = { a: it.amount, on: x }; n++; }
     }
   }
   return n;
@@ -105,8 +135,9 @@ function settle(st, t) {
 // Pagos o ingresos sin resolver hasta una fecha, incluidos los atrasados
 function openUntil(st, t, to) {
   const out = [];
-  for (const it of st.items) for (const d of occ(it, "0000-00-00", to)) {
-    if (!isDone(st, it, d, t)) out.push({ src: "item", key: keyOf(it.id, d), id: it.id, name: it.name, amount: it.amount, kind: it.kind, cat: it.cat, due: d, date: d, status: d < t ? "late" : "pending", nd: it.nd });
+  for (const it of st.items) for (const d of occ(it, "0000-00-00", finDe(to))) {
+    const k = keyOf(it.id, d), x = diaDe(st, k, d);
+    if (x <= to && !isDone(st, it, d, t)) out.push({ src: "item", key: k, id: it.id, name: it.name, amount: it.amount, kind: it.kind, cat: it.cat, due: d, date: x, status: x < t ? "late" : "pending", nd: x === d && !(st.fd || {})[k] ? it.nd : 0 });
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.name.localeCompare(b.name)));
 }
@@ -119,14 +150,14 @@ function monthRows(st, ym, t) {
   for (const k in st.paid) {
     const r = st.paid[k], i = k.lastIndexOf("|"), it = byId[k.slice(0, i)], due = k.slice(i + 1);
     if (!it || r.skip || r.open) continue;
-    const date = r.on && r.on.slice(0, 7) > due.slice(0, 7) ? r.on : due; // un atraso cuenta en el mes en que se paga
-    if (date >= a && date <= b) rows.push({ src: "item", key: k, id: it.id, name: it.name, amount: r.a, kind: it.kind, cat: it.cat, due, date, status: "paid", nd: date === due ? it.nd : 0 });
+    const date = r.on && r.on.slice(0, 7) > due.slice(0, 7) ? r.on : diaDe(st, k, due); // un atraso cuenta en el mes en que se paga
+    if (date >= a && date <= b) rows.push({ src: "item", key: k, id: it.id, name: it.name, amount: r.a, kind: it.kind, cat: it.cat, due, date, status: "paid", nd: date === due && !(st.fd || {})[k] ? it.nd : 0 });
   }
   for (const it of st.items) for (const d of occ(it, a, b)) {
     const k = keyOf(it.id, d), r = st.paid[k];
     if (r && !r.open) continue;
-    const auto = !r && it.auto && d <= t;
-    rows.push({ src: "item", key: k, id: it.id, name: it.name, amount: it.amount, kind: it.kind, cat: it.cat, due: d, date: d, status: auto ? "paid" : d < t ? "late" : "pending", nd: it.nd });
+    const x = diaDe(st, k, d), auto = !r && it.auto && x <= t;
+    rows.push({ src: "item", key: k, id: it.id, name: it.name, amount: it.amount, kind: it.kind, cat: it.cat, due: d, date: x, status: auto ? "paid" : x < t ? "late" : "pending", nd: x === d && !(st.fd || {})[k] ? it.nd : 0 });
   }
   for (const m of st.moves) if (m.date >= a && m.date <= b) rows.push({ src: "move", key: m.id, id: m.id, name: m.name, amount: m.amount, kind: m.kind, cat: m.cat, due: m.date, date: m.date, status: "paid", nd: m.nd });
   return rows.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
@@ -139,22 +170,32 @@ function summary(st, ym, t) {
   const pend = cur ? openUntil(st, t, ym + "-" + p2(daysIn(ym))) : rows.filter((r) => r.status !== "paid");
   const pendOut = pend.filter((r) => r.kind === "gasto");
   const s = {
-    rows, pendRows: pendOut,
+    rows, pend, pendRows: pendOut,
     inDone: sum(rows, (r) => r.kind === "ingreso" && r.status === "paid"), inPend: sum(pend, (r) => r.kind === "ingreso"),
     outDone: sum(rows, (r) => r.kind === "gasto" && r.status === "paid"), outPend: sum(pendOut, () => true),
     schedDone: sum(rows, (r) => r.src === "item" && r.kind === "gasto" && r.status === "paid"),
     noAmount: pendOut.filter((r) => r.amount == null).length,
   };
+  // total del mes: lo hecho y, si el mes no ha acabado, también lo previsto
+  const past = ym < t.slice(0, 7);
+  s.inAll = s.inDone + (past ? 0 : s.inPend); s.outAll = s.outDone + (past ? 0 : s.outPend); s.net = s.inAll - s.outAll;
   s.left = s.inDone + s.inPend - s.outDone - s.outPend;
   s.progress = s.schedDone + s.outPend > 0 ? s.schedDone / (s.schedDone + s.outPend) : 0;
   return s;
 }
 
+// Saldo acumulado día a día de un mes, empezando en 0
+function saldoDiario(s, ym, t) {
+  const n = daysIn(ym), a = Array(n).fill(0), z = (r) => (r.kind === "ingreso" ? 1 : -1) * (r.amount || 0);
+  for (const r of s.rows) if (r.status === "paid") a[r.nd ? n - 1 : +r.date.slice(8) - 1] += z(r);
+  if (ym >= t.slice(0, 7)) for (const r of s.pend) { const d = r.date < t && ym === t.slice(0, 7) ? t : r.date; a[r.nd ? n - 1 : +d.slice(8) - 1] += z(r); }
+  let x = 0; return a.map((v) => (x += v));
+}
 const activo = (i, t) => i.start <= addDays(t, 31) && !(i.end && i.end < t);
 // Coste mensual equivalente de los fijos activos
 function monthlyFixed(st, kind, t) {
   return st.items.filter((i) => i.kind === kind && i.freq !== "una" && activo(i, t))
-    .reduce((s, i) => s + (i.amount || 0) * (FREQ_D[i.freq] ? 365.25 / 12 / FREQ_D[i.freq] : 1 / FREQ_M[i.freq]), 0);
+    .reduce((s, i) => s + (i.amount || 0) * (i.freq === "dias" ? diasDe(i).length : FREQ_D[i.freq] ? 365.25 / 12 / FREQ_D[i.freq] : 1 / FREQ_M[i.freq]), 0);
 }
 
 const openTodos = (st) => st.todos.filter((x) => !x.done)
@@ -164,7 +205,7 @@ function demoState(t) {
   const s = emptyState(), ym = t.slice(0, 7);
   s.demo = true;
   const it = (name, amount, day, cat, o) => s.items.push({ id: "d" + s.items.length, name, amount, kind: "gasto", cat, freq: "mensual", auto: true, start: addMonths(addYM(ym, -6) + "-" + p2(day), 0), end: "", ...o });
-  it("Nómina", 24500, 1, "nomina", { kind: "ingreso" });
+  it("Nómina", 12250, 1, "nomina", { kind: "ingreso", freq: "dias", days: [15, 31] });
   it("Renta", 7800, 2, "hogar");
   it("Seguro médico", 980, 4, "seguros");
   it("Luz", 540, 11, "suministros");
