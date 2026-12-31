@@ -115,4 +115,9 @@ for (const [st, modes] of [[demo, ["", "calendario", "tareas", "grafica"]], [K.e
   }
 }
 W(process.argv[2] || new URL("../widgets.html", d), out);
+{ // solo dinero: sin pagos fijos los widgets muestran lo que tienes
+  const z = K.emptyState(); K.ponSaldo(z, 5000, T); z.moves.push({ id: "a", name: "Café", amount: 250, kind: "gasto", cat: "comida", date: T }, { id: "b", name: "Venta", amount: 1000, kind: "ingreso", cat: "ventas", date: T }); assert.equal(K.saldoHoy(z, T), 5750);
+  files[P] = JSON.stringify(z);
+  for (const f of ["small", "medium", "large", "accessoryRectangular", "accessoryInline"]) { const h = (await run({ runsInWidget: !f.startsWith("acc"), runsInAccessoryWidget: f.startsWith("acc"), widgetFamily: f }, "")).kids(); assert(h.includes("5,750") && h.includes("Tienes") && !h.includes("Pendiente"), f); }
+}
 console.log("Widgets: todos se dibujan");

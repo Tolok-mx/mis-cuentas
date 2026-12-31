@@ -85,17 +85,19 @@ function payRow(p, r, cur, size, hide) {
   txt(v, (r.status === "late" ? "Atrasado" : r.nd ? "sin día" : MESC[+r.date.slice(5, 7) - 1]) + " · " + (r.amount == null ? "Variable" : hide || fmt(r.amount, cur)), 12, "m", r.status === "late" ? C.hot : C.soft);
   s.addSpacer();
 }
+// Si solo llevas tu dinero, sin pagos fijos, el widget muestra lo que tienes
+const conDinero = (s, st, t) => { s.solo = !!st.settings.saldo && !st.items.length; s.tengo = saldoHoy(st, t); return s; };
 function pendBlock(p, s, cur, w, hide) {
-  txt(p, "Pendiente", 14, "m", C.soft); p.addSpacer(1);
-  txt(p, hide || fmt(s.outPend, cur, 0), 31, "h", "#FFFFFF", { min: 0.5 }); p.addSpacer(1);
+  txt(p, s.solo ? "Tienes hoy" : "Pendiente", 14, "m", C.soft); p.addSpacer(1);
+  txt(p, hide || fmt(s.solo ? s.tengo : s.outPend, cur, 0), 31, "h", "#FFFFFF", { min: 0.5 }); p.addSpacer(1);
   const n = s.pendRows.length;
-  txt(p, n ? "en " + n + (n === 1 ? " cobro" : " cobros") : "Todo pagado", 14, "m", C.soft); p.addSpacer(7);
+  txt(p, s.solo ? "" : n ? "en " + n + (n === 1 ? " cobro" : " cobros") : "Todo pagado", 14, "m", C.soft); p.addSpacer(7);
   barImg(p, w, 5, s.progress); p.addSpacer(7);
   txt(p, "Pagado " + (hide || fmt(s.schedDone, cur, 0)), 12, "m", C.soft);
 }
 
 function wPagos(w, st, fam, t, hide) {
-  const cur = st.settings.cur, s = summary(st, t.slice(0, 7), t);
+  const cur = st.settings.cur, s = conDinero(summary(st, t.slice(0, 7), t), st, t);
   const up = openUntil(st, t, addDays(t, 60)).filter((r) => r.kind === "gasto");
   if (fam === "small") return pendBlock(w, s, cur, 122, hide);
   const top = box(w, "h"); top.topAlignContent();
@@ -183,13 +185,13 @@ function wGrafica(w, st, fam, t) {
 
 function wBloqueo(w, st, fam, t) {
   const s = summary(st, t.slice(0, 7), t), nx = openUntil(st, t, addDays(t, 60)).find((r) => r.kind === "gasto"), cur = st.settings.cur;
-  const a = st.settings.hide ? "••••" : fmt(s.outPend, cur, 0);
-  if (fam === "accessoryInline") return void txt(w, "Pendiente " + a, 14, "m");
+  conDinero(s, st, t); const a = st.settings.hide ? "••••" : fmt(s.solo ? s.tengo : s.outPend, cur, 0), q = s.solo ? "Tienes" : "Pendiente";
+  if (fam === "accessoryInline") return void txt(w, q + " " + a, 14, "m");
   if (fam === "accessoryCircular") {
     w.addAccessoryWidgetBackground = true;
     const l = txt(w, s.pendRows.length, 22, "h"); l.centerAlignText(); txt(w, "pagos", 10, "m").centerAlignText(); return;
   }
-  txt(w, "Pendiente", 12, "m"); txt(w, a, 20, "h");
+  txt(w, q, 12, "m"); txt(w, a, 20, "h");
   txt(w, nx ? (nx.nd ? MES[+nx.date.slice(5, 7) - 1] : fechaCorta(nx.date)) + " · " + nx.name : "Nada a la vista", 12, "m", null, { min: 0.8 });
 }
 
